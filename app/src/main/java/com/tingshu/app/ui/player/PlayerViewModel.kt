@@ -7,15 +7,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tingshu.app.App
 import com.tingshu.app.core.player.PlayerManager
+import com.tingshu.app.core.player.PlaybackHistoryStore
 import com.tingshu.app.core.source.AudioUrlResolver
-import com.tingshu.app.data.db.AppDatabase
 import com.tingshu.app.data.db.History
 import com.tingshu.app.data.model.Book
 import com.tingshu.app.data.model.Episode
 import com.tingshu.app.data.model.ResolvedAudio
 import com.tingshu.app.data.model.WebSource
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,8 +63,6 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
 
     private var source: WebSource? = null
     private val urlCache = mutableMapOf<String, ResolvedAudio>()
-    private var lastHistoryWriteAt = 0L
-    private var lastHistorySequence = 0L
     private var resolveJob: Job? = null
     private var resolutionGeneration = 0L
 
@@ -88,6 +85,11 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
                 _error.value = responseCode?.let { "音频加载失败（HTTP $it）" }
                     ?: "音频加载失败，请重试"
             },
+            onConnectionError = {
+                _isPlaying.value = false
+                _isResolving.value = false
+                _error.value = "后台播放服务连接失败，请重启应用"
+            },
         )
         viewModelScope.launch {
             while (true) {
@@ -95,9 +97,6 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
                 _isPlaying.value = playerManager.isPlaying
                 _position.value = playerManager.currentPosition.coerceAtLeast(0L)
                 _duration.value = playerManager.duration.coerceAtLeast(0L)
-                if (_duration.value > 0L && System.currentTimeMillis() - lastHistoryWriteAt >= 5_000L) {
-                    persistHistory()
-                }
             }
         }
     }
@@ -112,18 +111,16 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
         bookUrl: String = "",
         startPositionMs: Long = 0L,
     ) {
-        persistHistory()
         _playlist.value = episodes
         _bookTitle.value = bookTitle
         _cover.value = cover
         _author.value = author
         _bookUrl.value = bookUrl
         this.source = source
-        playEpisode(startIndex, startPositionMs, persistCurrent = false)
+        playEpisode(startIndex, startPositionMs)
     }
 
-    fun playEpisode(index: Int, startPositionMs: Long = 0L, persistCurrent: Boolean = true) {
-        if (persistCurrent) persistHistory()
+    fun playEpisode(index: Int, startPositionMs: Long = 0L) {
         val episode = _playlist.value.getOrNull(index) ?: return
         _currentIndex.value = index
         _error.value = null
@@ -138,7 +135,23 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
                     ?: AudioUrlResolver.resolve(episode.link, source).also {
                         urlCache[episode.link] = it
                     }
-                playerManager.play(resolvedAudio, episode.title, startPositionMs)
+                val historyContext = PlaybackHistoryStore.HistoryContext(
+                    title = _bookTitle.value,
+                    bookUrl = _bookUrl.value,
+                    episodeTitle = episode.title,
+                    episodeUrl = episode.link,
+                    cover = _cover.value,
+                    sourceCode = source?.code.orEmpty(),
+                    sourceName = source?.name.orEmpty(),
+                )
+                playerManager.play(
+                    resolvedAudio,
+                    title = episode.title,
+                    author = _author.value,
+                    cover = _cover.value,
+                    startPositionMs = startPositionMs,
+                    historyContext = historyContext,
+                )
                 // 真正进入 STATE_READY 后才标记播放，避免解析成功掩盖媒体服务 4xx/TLS 错误。
                 _isPlaying.value = false
             } catch (exception: Exception) {
@@ -156,7 +169,6 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
     fun pause() {
         playerManager.pause()
         _isPlaying.value = false
-        persistHistory()
     }
 
     fun resume() {
@@ -165,7 +177,7 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
     }
 
     fun retryCurrent() {
-        playEpisode(_currentIndex.value, persistCurrent = false)
+        playEpisode(_currentIndex.value)
     }
 
     fun seekTo(position: Long) = playerManager.seekTo(position)
@@ -204,7 +216,10 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
                     cover = detail.cover,
                     author = detail.author,
                     bookUrl = detail.detailUrl,
-                    startPositionMs = history.position,
+                    // 已听完的章节从头开始，避免恢复到结尾后立刻跳章或停在 ENDED。
+                    startPositionMs = if (
+                        history.duration > 0L && history.position >= history.duration - 2_000L
+                    ) 0L else history.position,
                 )
             } catch (exception: Exception) {
                 _error.value = exception.message ?: "恢复播放失败"
@@ -220,37 +235,6 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
         _playlist.value = episodes
         currentLink?.let { link ->
             episodes.indexOfFirst { it.link == link }.takeIf { it >= 0 }?.let { _currentIndex.value = it }
-        }
-    }
-
-    private fun persistHistory() {
-        val episode = _playlist.value.getOrNull(_currentIndex.value) ?: return
-        val detailUrl = _bookUrl.value.takeIf { it.isNotBlank() } ?: return
-        val durationMs = playerManager.duration.coerceAtLeast(0L)
-        if (durationMs <= 0L) return
-        val now = System.currentTimeMillis()
-        // 毫秒时钟可能在同一帧重复，严格递增序号保证 Room 能判定快照的新旧顺序。
-        val historySequence = maxOf(now, lastHistorySequence + 1).also { lastHistorySequence = it }
-        val title = _bookTitle.value
-        val cover = _cover.value
-        val sourceCode = source?.code.orEmpty()
-        val sourceName = source?.name.orEmpty()
-        val positionMs = playerManager.currentPosition.coerceAtLeast(0L)
-        lastHistoryWriteAt = now
-        viewModelScope.launch(Dispatchers.IO) {
-            AppDatabase.get().historyDao().saveProgress(
-                url = episode.link,
-                title = title,
-                bookUrl = detailUrl,
-                episodeTitle = episode.title,
-                episodeUrl = episode.link,
-                cover = cover,
-                sourceCode = sourceCode,
-                sourceName = sourceName,
-                position = positionMs,
-                duration = durationMs,
-                updatedTime = historySequence,
-            )
         }
     }
 

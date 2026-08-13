@@ -1,75 +1,111 @@
 package com.tingshu.app.core.player
 
+import android.content.ComponentName
 import android.content.Context
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
+import androidx.core.content.ContextCompat
 import androidx.media3.common.PlaybackException
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.tingshu.app.data.model.ResolvedAudio
+import java.util.concurrent.CopyOnWriteArrayList
 
-/** 音频播放器管理（基于 Media3/ExoPlayer） */
+/**
+ * 页面侧 MediaController 门面。真正的 ExoPlayer 位于 PlaybackService，页面销毁只断开控制器。
+ *
+ * @author long
+ */
 class PlayerManager(context: Context) {
+    private val applicationContext = context.applicationContext
+    private val pendingActions = CopyOnWriteArrayList<(MediaController) -> Unit>()
+    private val controllerFuture: ListenableFuture<MediaController>
 
-    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setAllowCrossProtocolRedirects(true)
-    private val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
-    val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-        .build()
+    @Volatile
+    private var controller: MediaController? = null
+    @Volatile
+    private var connectionFailure: Throwable? = null
+    private var onConnectionError: ((Throwable) -> Unit)? = null
 
     init {
-        player.playWhenReady = true
+        val token = SessionToken(applicationContext, ComponentName(applicationContext, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(applicationContext, token).buildAsync()
+        controllerFuture.addListener(
+            {
+                runCatching { controllerFuture.get() }
+                    .onSuccess { connected ->
+                        controller = connected
+                        pendingActions.forEach { it(connected) }
+                        pendingActions.clear()
+                    }
+                    .onFailure { failure ->
+                        connectionFailure = failure
+                        pendingActions.clear()
+                        onConnectionError?.invoke(failure)
+                    }
+            },
+            ContextCompat.getMainExecutor(applicationContext),
+        )
     }
 
     fun setPlaybackListener(
         onReady: () -> Unit,
         onEnded: () -> Unit,
         onError: (PlaybackException) -> Unit,
+        onConnectionError: (Throwable) -> Unit,
     ) {
-        player.addListener(object : androidx.media3.common.Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    androidx.media3.common.Player.STATE_READY -> onReady()
-                    androidx.media3.common.Player.STATE_ENDED -> onEnded()
+        this.onConnectionError = onConnectionError
+        connectionFailure?.let(onConnectionError)
+        withController { mediaController ->
+            mediaController.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_READY -> onReady()
+                        Player.STATE_ENDED -> onEnded()
+                    }
                 }
-            }
 
-            override fun onPlayerError(error: PlaybackException) {
-                onError(error)
-            }
-        })
+                override fun onPlayerError(error: PlaybackException) = onError(error)
+            })
+            if (mediaController.playbackState == Player.STATE_READY) onReady()
+        }
     }
 
-    /** 播放解析后的媒体请求，防盗链 Header 与 Cookie 必须和 URL 同步更新。 */
-    fun play(audio: ResolvedAudio, title: String = "", startPositionMs: Long = 0L) {
-        val requestHeaders = audio.headers.toMutableMap()
-        if (audio.cookies.isNotBlank()) requestHeaders["Cookie"] = audio.cookies
-        httpDataSourceFactory.setDefaultRequestProperties(requestHeaders)
-        val item = MediaItem.Builder()
-            .setUri(audio.url)
-            .setMediaId(audio.url)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-            .build()
-        player.setMediaItem(item)
-        if (startPositionMs > 0L) player.seekTo(startPositionMs)
-        player.prepare()
-        player.play()
+    /** 动态解析结果经受控命令交给 Service，Cookie/Header 不会暴露到系统 MediaItem。 */
+    fun play(
+        audio: ResolvedAudio,
+        title: String = "",
+        author: String = "",
+        cover: String = "",
+        startPositionMs: Long = 0L,
+        historyContext: PlaybackHistoryStore.HistoryContext,
+    ) {
+        withController { mediaController ->
+            mediaController.sendCustomCommand(
+                PlaybackContract.playResolvedCommand,
+                PlaybackContract.playArguments(audio, title, author, cover, startPositionMs, historyContext),
+            )
+        }
     }
 
-    fun pause() = player.pause()
-    fun resume() = player.play()
-    fun seekTo(pos: Long) = player.seekTo(pos)
-    fun seekBy(offsetMs: Long) = player.seekTo((player.currentPosition + offsetMs).coerceAtLeast(0L))
-    fun next() = player.seekToNextMediaItem()
-    fun previous() = player.seekToPreviousMediaItem()
-    fun setSpeed(speed: Float) = player.setPlaybackSpeed(speed)
-    fun release() = player.release()
+    fun pause() = withController(MediaController::pause)
+    fun resume() = withController(MediaController::play)
+    fun seekTo(position: Long) = withController { it.seekTo(position) }
+    fun seekBy(offsetMs: Long) = withController { it.seekTo((it.currentPosition + offsetMs).coerceAtLeast(0L)) }
+    fun setSpeed(speed: Float) = withController { it.setPlaybackSpeed(speed) }
 
-    val isPlaying: Boolean get() = player.isPlaying
-    val currentPosition: Long get() = player.currentPosition
-    val duration: Long get() = player.duration
-    val currentTitle: String? get() = player.currentMediaItem?.mediaMetadata?.title?.toString()
+    fun release() {
+        pendingActions.clear()
+        controller = null
+        onConnectionError = null
+        MediaController.releaseFuture(controllerFuture)
+    }
+
+    val isPlaying: Boolean get() = controller?.isPlaying == true
+    val currentPosition: Long get() = controller?.currentPosition ?: 0L
+    val duration: Long get() = controller?.duration ?: 0L
+
+    private fun withController(action: (MediaController) -> Unit) {
+        controller?.let(action) ?: pendingActions.add(action)
+    }
 }

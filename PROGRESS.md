@@ -5,7 +5,7 @@
 
 ## 当前结论
 
-项目已从“播放器 UI 能打开”推进到“真实媒体解析、真机播放、历史续播”闭环。产品保持三栏，不增加电台；UI 继续以旧 APK 的反编译布局和现有截图为基准。
+项目已完成“真实媒体解析、真机播放、历史续播、后台播放与系统媒体控制”闭环。产品保持三栏，不增加电台；UI 继续以旧 APK 的反编译布局和现有截图为基准。
 
 | 能力 | 当前状态 |
 |---|---|
@@ -17,24 +17,37 @@
 | 动态媒体解析 | 静态解析失败后由隐藏 WebView 捕获 |
 | 真机真实播放 | LibriVox MP3 已进入 Media3 READY 并持续播放 |
 | 历史续播 | 原子 UPSERT，章节与位置恢复已验证 |
-| 后台通知栏控制 | 未实现 |
+| 后台与熄屏播放 | `MediaSessionService` 持有唯一播放器，真机已验证 |
+| 通知栏、锁屏与媒体键 | MediaStyle 通知、锁屏卡片、播放/暂停均已验证 |
+| 后台历史落库 | Activity 移除后仍每 5 秒保存，章节隔离已验证 |
 
 ## 播放闭环
 
 1. `AudioUrlResolver` 先识别直链及播放器 HTML/iframe 中的媒体地址。
 2. 静态解析失败后，`WebViewMediaResolver` 执行动态页面并观察真实媒体请求。
 3. 只有 `HTMLMediaElement` 进入可播放状态后才接纳候选 URL，避免把伪地址交给 Media3。
-4. 捕获的 Referer、Cookie、User-Agent 和请求头随 URL 传给 `PlayerManager`。
-5. `PlayerViewModel` 取消过期解析任务，并用 generation 防止快速切集时旧结果覆盖新章节。
+4. 捕获的 Referer、Cookie、User-Agent 和请求头通过 App 内自定义 Session 命令交给 `PlaybackService`。
+5. `PlaybackService` 唯一持有 ExoPlayer，页面只通过 `MediaController` 控制，Activity 销毁不会释放播放器。
+6. `PlayerViewModel` 取消过期解析任务，并用 generation 防止快速切集时旧结果覆盖新章节。
 
 安全边界：仅允许 HTTP(S)；禁止 file/content/intent 等协议；不注入 Native JavaScript 接口；TLS 错误不放行；每次会话结束销毁 WebView。
 
 ## 历史与续播
 
-- 播放中定时写入，暂停、切集和销毁时强制落盘。
+- 后台服务播放中每 5 秒写入，暂停、切集和服务销毁时强制落盘。
 - DAO 通过 `updatedTime` 条件原子 UPSERT，旧并发写入不能覆盖更新进度。
 - 历史点击重新取得完整目录，按章节 URL 定位，再恢复保存位置。
 - 真机回归：`64% -> 12:51/19:39 -> 播放 8 秒 -> 67% -> 13:19/19:39`，位置单调增加。
+- Activity 从最近任务移除后，`Father and Son` 仍更新至 `442279 / 1157658`；相邻章节保持 100%，未串章。
+
+## 后台播放与系统控制
+
+- Home 后播放位置持续增长，`PlaybackService` 保持 `mediaPlayback` 前台服务状态。
+- 系统媒体键暂停后位置稳定，播放键恢复后继续增长。
+- 从最近任务移除 App 后，Activity 已销毁，MediaSession、MediaStyle 通知、声音与后台历史落库均继续工作。
+- 熄屏期间播放持续，锁屏卡片显示章节标题、封面、进度和播放/暂停控制。
+- 系统暂不发布跨章控制。当前服务只持有已经解析的章节，完整目录与下一章解析仍由 Activity 负责。
+- 不启用进程被杀或重启后的自动播放恢复，避免持久化已经过期的动态 URL、Cookie 和 Header。
 
 ## 书源现场状态
 
@@ -59,7 +72,7 @@
 
 ## 下一阶段
 
-1. 增加 MediaSession 前台服务、通知栏与锁屏控制，验证熄屏和系统回收场景。
+1. 将完整目录状态与下一章动态解析迁入播放服务，补齐 Activity 销毁后的自动跨章和系统跨章控制。
 2. 将 V2 书源协议落为运行时：明确 HTML/JSON 解析器、分页、变换与内置音频 resolver。
 3. 为动态解析增加 Android instrumentation 测试和可脱敏的诊断记录。
 4. 继续对旧版详情、搜索、书源管理做真机截图对比与细节收敛。
