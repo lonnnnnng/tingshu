@@ -6,9 +6,11 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.tingshu.app.data.model.ResolvedAudio
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -26,10 +28,25 @@ class PlayerManager(context: Context) {
     @Volatile
     private var connectionFailure: Throwable? = null
     private var onConnectionError: ((Throwable) -> Unit)? = null
+    private var onChapterState: ((PlaybackContract.ChapterState) -> Unit)? = null
 
     init {
         val token = SessionToken(applicationContext, ComponentName(applicationContext, PlaybackService::class.java))
-        controllerFuture = MediaController.Builder(applicationContext, token).buildAsync()
+        controllerFuture = MediaController.Builder(applicationContext, token)
+            .setListener(object : MediaController.Listener {
+                override fun onCustomCommand(
+                    controller: MediaController,
+                    command: SessionCommand,
+                    args: android.os.Bundle,
+                ): ListenableFuture<SessionResult> {
+                    if (command.customAction != PlaybackContract.ACTION_CHAPTER_STATE) {
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                    }
+                    PlaybackContract.parseChapterState(args)?.let { onChapterState?.invoke(it) }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+            })
+            .buildAsync()
         controllerFuture.addListener(
             {
                 runCatching { controllerFuture.get() }
@@ -50,19 +67,17 @@ class PlayerManager(context: Context) {
 
     fun setPlaybackListener(
         onReady: () -> Unit,
-        onEnded: () -> Unit,
         onError: (PlaybackException) -> Unit,
         onConnectionError: (Throwable) -> Unit,
+        onChapterState: (PlaybackContract.ChapterState) -> Unit,
     ) {
         this.onConnectionError = onConnectionError
+        this.onChapterState = onChapterState
         connectionFailure?.let(onConnectionError)
         withController { mediaController ->
             mediaController.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    when (playbackState) {
-                        Player.STATE_READY -> onReady()
-                        Player.STATE_ENDED -> onEnded()
-                    }
+                    if (playbackState == Player.STATE_READY) onReady()
                 }
 
                 override fun onPlayerError(error: PlaybackException) = onError(error)
@@ -71,19 +86,16 @@ class PlayerManager(context: Context) {
         }
     }
 
-    /** 动态解析结果经受控命令交给 Service，Cookie/Header 不会暴露到系统 MediaItem。 */
-    fun play(
-        audio: ResolvedAudio,
-        title: String = "",
-        author: String = "",
-        cover: String = "",
+    /** 目录只传轻量 ID，避免数百章通过 Binder 触发 TransactionTooLargeException。 */
+    fun playQueue(
+        queueId: String,
+        index: Int,
         startPositionMs: Long = 0L,
-        historyContext: PlaybackHistoryStore.HistoryContext,
     ) {
         withController { mediaController ->
             mediaController.sendCustomCommand(
-                PlaybackContract.playResolvedCommand,
-                PlaybackContract.playArguments(audio, title, author, cover, startPositionMs, historyContext),
+                PlaybackContract.playQueueCommand,
+                PlaybackContract.playQueueArguments(queueId, index, startPositionMs),
             )
         }
     }
@@ -92,12 +104,15 @@ class PlayerManager(context: Context) {
     fun resume() = withController(MediaController::play)
     fun seekTo(position: Long) = withController { it.seekTo(position) }
     fun seekBy(offsetMs: Long) = withController { it.seekTo((it.currentPosition + offsetMs).coerceAtLeast(0L)) }
+    fun next() = withController(MediaController::seekToNextMediaItem)
+    fun previous() = withController(MediaController::seekToPreviousMediaItem)
     fun setSpeed(speed: Float) = withController { it.setPlaybackSpeed(speed) }
 
     fun release() {
         pendingActions.clear()
         controller = null
         onConnectionError = null
+        onChapterState = null
         MediaController.releaseFuture(controllerFuture)
     }
 

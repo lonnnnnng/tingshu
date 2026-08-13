@@ -11,7 +11,8 @@
 - 静态解析 iframe/播放器脚本；失败后使用隐藏 WebView 捕获动态真实媒体请求。
 - 将媒体 URL、Referer、Cookie、User-Agent 一并交给 Media3 播放。
 - ExoPlayer 由 `MediaSessionService` 唯一持有，支持后台、熄屏和最近任务移除后继续播放。
-- MediaStyle 通知、锁屏播放卡片和系统媒体键可控制播放/暂停并返回 App。
+- MediaStyle 通知、锁屏播放卡片和系统媒体键可控制播放/暂停、上一章/下一章并返回 App。
+- 完整目录由播放服务持有，当前章播完后会按需解析下一章；Activity 被移除后仍可跨章。
 - 播放列表、上一章/下一章、快退/快进、进度拖动和倍速控制。
 - 书架与历史记录使用 Room 持久化；后台服务每 5 秒保存进度，历史点击可恢复章节和播放位置。
 - 详情页、播放器、搜索页和设置页按旧版紧凑浅色布局还原。
@@ -49,12 +50,14 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`
 - 后台播放实测：Home 后位置持续增长；系统媒体键可暂停/恢复；从最近任务移除 App 后，前台服务、MediaSession、通知和声音继续存在。
 - 熄屏 10 秒后位置继续增长，锁屏显示当前章节、封面、进度和暂停按钮。
 - Activity 被移除后 Room 仍持续落库：`Father and Son` 更新至 `442279 / 1157658`，相邻 `Marseilles-The Arrival` 仍为 100%，未串章。
+- 系统上一章/下一章已在 128 章目录真机验证：`Father and Son -> The Catalans -> Father and Son` 均重新解析并进入播放。
+- Activity 完全移除后，系统媒体键仍能让 Service 独立解析并切章；另已验证 Service 在章节播完后自动进入下一章。
+- 快速连续切章只保留最后目标，离开章节的历史分别落库，旧解析不会覆盖新章节。
 - ting55 可捕获动态媒体请求，但 WebView 媒体元素报 `NotSupportedError`；ting8 当前受 Cloudflare 520/444；起点需要滑块验证；酷狗需要登录。
 
 ## 已知边界
 
-- 系统通知暂不发布上一章/下一章能力：真实媒体 URL 需要按章节动态解析，目前跨章由 Activity 中的播放列表负责；Activity 被彻底销毁后，当前章播完不会自动解析下一章。
-- 当前不在进程被系统杀死或手机重启后自动恢复播放。动态签名 URL、Cookie 和 Header 不能直接长期持久化，恢复前需要重新解析章节。
+- 当前目录保存在 App 进程内；不在进程被系统杀死或手机重启后自动恢复播放。动态签名 URL、Cookie 和 Header 不能直接长期持久化，恢复前需要重新取得目录并解析章节。
 - 自定义书源可能使用 HTTP 页面或从 HTTPS 页面下发 HTTP 媒体 CDN，因此 Manifest 与隐藏 WebView 暂时保留明文/混合媒体能力。WebView 禁止文件、content、intent 等协议，不暴露 Native JavaScript 接口，也不忽略 TLS 错误。
 - 动态站点是否可播放会随反爬、登录要求、签名和 CDN 网络状态变化；书源管理中的“启用”只表示参与解析，不代表站点永久可用。
 

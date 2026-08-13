@@ -7,15 +7,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tingshu.app.App
 import com.tingshu.app.core.player.PlayerManager
-import com.tingshu.app.core.player.PlaybackHistoryStore
-import com.tingshu.app.core.source.AudioUrlResolver
+import com.tingshu.app.core.player.PlaybackQueueStore
 import com.tingshu.app.data.db.History
 import com.tingshu.app.data.model.Book
 import com.tingshu.app.data.model.Episode
-import com.tingshu.app.data.model.ResolvedAudio
 import com.tingshu.app.data.model.WebSource
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,23 +58,17 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
     private val _duration = MutableStateFlow(0L)
     val duration: StateFlow<Long> = _duration.asStateFlow()
 
-    private var source: WebSource? = null
-    private val urlCache = mutableMapOf<String, ResolvedAudio>()
-    private var resolveJob: Job? = null
-    private var resolutionGeneration = 0L
+    private var activeQueueId = ""
 
     init {
+        PlaybackQueueStore.snapshot()?.let(::applyQueue)
         playerManager.setPlaybackListener(
             onReady = {
                 _isPlaying.value = playerManager.isPlaying
                 _error.value = null
             },
-            onEnded = {
-                if (_currentIndex.value < _playlist.value.lastIndex) next()
-            },
             onError = { playbackError ->
                 _isPlaying.value = false
-                urlCache.remove(_playlist.value.getOrNull(_currentIndex.value)?.link)
                 val responseCode = generateSequence<Throwable>(playbackError) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                     .firstOrNull()
@@ -89,6 +80,14 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
                 _isPlaying.value = false
                 _isResolving.value = false
                 _error.value = "后台播放服务连接失败，请重启应用"
+            },
+            onChapterState = { state ->
+                if (state.queueId == activeQueueId) {
+                    if (state.index in _playlist.value.indices) _currentIndex.value = state.index
+                    _isResolving.value = state.resolving
+                    _error.value = state.error
+                    if (state.resolving || state.error != null) _isPlaying.value = false
+                }
             },
         )
         viewModelScope.launch {
@@ -111,59 +110,27 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
         bookUrl: String = "",
         startPositionMs: Long = 0L,
     ) {
-        _playlist.value = episodes
-        _bookTitle.value = bookTitle
-        _cover.value = cover
-        _author.value = author
-        _bookUrl.value = bookUrl
-        this.source = source
-        playEpisode(startIndex, startPositionMs)
+        val queue = PlaybackQueueStore.install(
+            episodes = episodes,
+            bookTitle = bookTitle,
+            source = source,
+            cover = cover,
+            author = author,
+            bookUrl = bookUrl,
+            currentIndex = startIndex,
+        )
+        applyQueue(queue)
+        _isResolving.value = true
+        _error.value = null
+        playerManager.playQueue(queue.id, queue.currentIndex, startPositionMs)
     }
 
     fun playEpisode(index: Int, startPositionMs: Long = 0L) {
-        val episode = _playlist.value.getOrNull(index) ?: return
-        _currentIndex.value = index
+        val queue = PlaybackQueueStore.get(activeQueueId) ?: return
+        if (index !in queue.episodes.indices) return
         _error.value = null
         _isResolving.value = true
-        resolveJob?.cancel()
-        val requestGeneration = ++resolutionGeneration
-
-        // 只解析用户当前要播放的一集，避免几百集目录在点击后串行阻塞界面。
-        resolveJob = viewModelScope.launch {
-            try {
-                val resolvedAudio = urlCache[episode.link]
-                    ?: AudioUrlResolver.resolve(episode.link, source).also {
-                        urlCache[episode.link] = it
-                    }
-                val historyContext = PlaybackHistoryStore.HistoryContext(
-                    title = _bookTitle.value,
-                    bookUrl = _bookUrl.value,
-                    episodeTitle = episode.title,
-                    episodeUrl = episode.link,
-                    cover = _cover.value,
-                    sourceCode = source?.code.orEmpty(),
-                    sourceName = source?.name.orEmpty(),
-                )
-                playerManager.play(
-                    resolvedAudio,
-                    title = episode.title,
-                    author = _author.value,
-                    cover = _cover.value,
-                    startPositionMs = startPositionMs,
-                    historyContext = historyContext,
-                )
-                // 真正进入 STATE_READY 后才标记播放，避免解析成功掩盖媒体服务 4xx/TLS 错误。
-                _isPlaying.value = false
-            } catch (exception: Exception) {
-                if (requestGeneration == resolutionGeneration) {
-                    _isPlaying.value = false
-                    _error.value = exception.message ?: "音频地址解析失败"
-                }
-            } finally {
-                // 快速切集时，旧请求的 finally 不能关闭新章节仍在显示的解析状态。
-                if (requestGeneration == resolutionGeneration) _isResolving.value = false
-            }
-        }
+        playerManager.playQueue(activeQueueId, index, startPositionMs)
     }
 
     fun pause() {
@@ -186,9 +153,9 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
 
     fun setSpeed(speed: Float) = playerManager.setSpeed(speed)
 
-    fun next() = playEpisode((_currentIndex.value + 1).coerceAtMost(_playlist.value.lastIndex))
+    fun next() = playerManager.next()
 
-    fun previous() = playEpisode((_currentIndex.value - 1).coerceAtLeast(0))
+    fun previous() = playerManager.previous()
 
     /** 从历史记录重建书源和目录，并定位到原章节的保存进度。 */
     fun resumeHistory(history: History) {
@@ -231,17 +198,24 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
     /** 详情页后台补齐分页时扩展当前书的队列，并按章节链接保留正在播放的索引。 */
     fun updatePlaylist(episodes: List<Episode>, bookUrl: String) {
         if (_bookUrl.value != bookUrl || episodes.isEmpty()) return
-        val currentLink = _playlist.value.getOrNull(_currentIndex.value)?.link
-        _playlist.value = episodes
-        currentLink?.let { link ->
-            episodes.indexOfFirst { it.link == link }.takeIf { it >= 0 }?.let { _currentIndex.value = it }
-        }
+        PlaybackQueueStore.updateEpisodes(activeQueueId, episodes)?.let(::applyQueue)
     }
 
     override fun onCleared() {
-        resolveJob?.cancel()
         playerManager.release()
         super.onCleared()
+    }
+
+    private fun applyQueue(queue: PlaybackQueueStore.QueueContext) {
+        activeQueueId = queue.id
+        _playlist.value = queue.episodes
+        _currentIndex.value = queue.currentIndex
+        _bookTitle.value = queue.bookTitle
+        _cover.value = queue.cover
+        _author.value = queue.author
+        _bookUrl.value = queue.bookUrl
+        _isResolving.value = queue.resolving
+        _error.value = queue.error
     }
 
     companion object {

@@ -9,7 +9,7 @@
 
 | 能力 | 当前状态 |
 |---|---|
-| Debug 单测与 APK | 9 个单测通过，Debug APK 构建成功 |
+| Debug 单测与 APK | 13 个单测通过，Debug APK 构建成功 |
 | 真机安装 | Redmi Note 8 Pro 已验证 |
 | 三栏导航 | 发现 / 书架 / 设置 |
 | 书源管理 | GitHub 地址可编辑，书源可启停、可设默认 |
@@ -20,15 +20,17 @@
 | 后台与熄屏播放 | `MediaSessionService` 持有唯一播放器，真机已验证 |
 | 通知栏、锁屏与媒体键 | MediaStyle 通知、锁屏卡片、播放/暂停均已验证 |
 | 后台历史落库 | Activity 移除后仍每 5 秒保存，章节隔离已验证 |
+| 后台自动跨章 | Service 持有完整目录，播完与系统切章均已验证 |
 
 ## 播放闭环
 
 1. `AudioUrlResolver` 先识别直链及播放器 HTML/iframe 中的媒体地址。
 2. 静态解析失败后，`WebViewMediaResolver` 执行动态页面并观察真实媒体请求。
 3. 只有 `HTMLMediaElement` 进入可播放状态后才接纳候选 URL，避免把伪地址交给 Media3。
-4. 捕获的 Referer、Cookie、User-Agent 和请求头通过 App 内自定义 Session 命令交给 `PlaybackService`。
-5. `PlaybackService` 唯一持有 ExoPlayer，页面只通过 `MediaController` 控制，Activity 销毁不会释放播放器。
-6. `PlayerViewModel` 取消过期解析任务，并用 generation 防止快速切集时旧结果覆盖新章节。
+4. `PlaybackService` 在即将播放章节时取得真实 URL、Referer、Cookie、User-Agent 和请求头，再交给 Media3。
+5. 页面将完整未解析目录注册到同进程队列，只通过轻量队列 ID 通知 Service，避免数百章经 Binder 传输。
+6. `PlaybackService` 唯一持有 ExoPlayer 与目录，切章时才解析真实 URL，Activity 销毁不会释放播放器或目录。
+7. Service 取消过期解析任务，并用 generation 防止快速切集时旧结果覆盖新章节。
 
 安全边界：仅允许 HTTP(S)；禁止 file/content/intent 等协议；不注入 Native JavaScript 接口；TLS 错误不放行；每次会话结束销毁 WebView。
 
@@ -46,7 +48,9 @@
 - 系统媒体键暂停后位置稳定，播放键恢复后继续增长。
 - 从最近任务移除 App 后，Activity 已销毁，MediaSession、MediaStyle 通知、声音与后台历史落库均继续工作。
 - 熄屏期间播放持续，锁屏卡片显示章节标题、封面、进度和播放/暂停控制。
-- 系统暂不发布跨章控制。当前服务只持有已经解析的章节，完整目录与下一章解析仍由 Activity 负责。
+- 通知栏和锁屏发布标准上一章/下一章动作；`Father and Son -> The Catalans -> Father and Son` 已通过系统媒体键真机验证。
+- Activity 完全移除后，系统上一章/下一章仍由 Service 独立解析；另已验证 Service 在 `STATE_ENDED` 后自动进入下一章。
+- 快速连续切章只播放最后目标，历史按稳定章节 URL 隔离，未发生旧解析覆盖或串章。
 - 不启用进程被杀或重启后的自动播放恢复，避免持久化已经过期的动态 URL、Cookie 和 Header。
 
 ## 书源现场状态
@@ -72,7 +76,7 @@
 
 ## 下一阶段
 
-1. 将完整目录状态与下一章动态解析迁入播放服务，补齐 Activity 销毁后的自动跨章和系统跨章控制。
-2. 将 V2 书源协议落为运行时：明确 HTML/JSON 解析器、分页、变换与内置音频 resolver。
-3. 为动态解析增加 Android instrumentation 测试和可脱敏的诊断记录。
+1. 将 V2 书源协议落为运行时：明确 HTML/JSON 解析器、分页、变换与内置音频 resolver。
+2. 为动态解析与 MediaSession 跨章增加 Android instrumentation 测试和可脱敏的诊断记录。
+3. 设计进程重建后的安全恢复：只持久化书籍/章节标识，恢复时重新拉目录并解析短时媒体地址。
 4. 继续对旧版详情、搜索、书源管理做真机截图对比与细节收敛。
