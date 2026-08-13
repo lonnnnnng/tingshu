@@ -53,4 +53,22 @@ class AudioUrlResolverTest {
             AudioUrlResolver.parseEmbeddedMediaUrl(html),
         )
     }
+
+    @Test
+    fun `prefers signed setMedia suffix over legacy murl placeholder`() {
+        val html = """
+            <script>
+              murl8079164098 = '.mp3';
+              url8079164098 = 'https://vohwod-sign.qtfm.cn/m4a/audio_24';
+              \$(this).jPlayer("setMedia", {
+                mp3:''+url8079164098+'.m4a?auth_key=expires-signature&amp;quality=24'
+              });
+            </script>
+        """.trimIndent()
+
+        assertEquals(
+            "https://vohwod-sign.qtfm.cn/m4a/audio_24.m4a?auth_key=expires-signature&quality=24",
+            AudioUrlResolver.parseEmbeddedMediaUrl(html),
+        )
+    }
 }

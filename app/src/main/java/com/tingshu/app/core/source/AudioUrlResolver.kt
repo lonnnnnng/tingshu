@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
  * 麒麟听书网等站点的章节链接是 HTML 播放页，真实音频地址在播放器 iframe 里。
  * 解析链路：
  *   章节链接(mp3页) -> 提取 player iframe -> 带 Referer 抓 player 页
- *   -> 正则提取 `url\d+ = 'xxx'` 和 `murl\d+ = '.mp3'` -> 拼接音频地址
+ *   -> 优先还原播放器 setMedia 表达式，旧页面再回退到 url/murl 变量拼接
  */
 object AudioUrlResolver {
 
@@ -110,6 +110,7 @@ object AudioUrlResolver {
      */
     internal fun parseEmbeddedMediaUrl(html: String): String? {
         val normalizedHtml = html.replace("\\/", "/")
+        parseConcatenatedMediaUrl(normalizedHtml)?.let { return it }
         val patterns = listOf(
             Regex("""(?:mp3|m4a|oga|aac)\s*:\s*['\"](https?://[^'\"]+)['\"]""", RegexOption.IGNORE_CASE),
             Regex("""<(?:audio|video|source)[^>]+src\s*=\s*['\"]([^'\"]+)['\"]""", RegexOption.IGNORE_CASE),
@@ -118,6 +119,25 @@ object AudioUrlResolver {
         return patterns.firstNotNullOfOrNull { pattern ->
             pattern.find(normalizedHtml)?.groupValues?.getOrNull(1)?.takeIf { it.startsWith("http") }
         }?.replace("&amp;", "&")
+    }
+
+    /**
+     * 70ts 的 murl 变量只是页面声明的占位后缀，播放器实际会在 setMedia 中拼入
+     * 带时效签名的 m4a 后缀；必须以实际播放表达式为准，否则会请求到错误的 mp3 地址。
+     */
+    private fun parseConcatenatedMediaUrl(html: String): String? {
+        val variables = Regex("""(?:var\s+)?(url\d+)\s*=\s*['\"]([^'\"]+)['\"]""", RegexOption.IGNORE_CASE)
+            .findAll(html)
+            .associate { match -> match.groupValues[1] to match.groupValues[2] }
+        if (variables.isEmpty()) return null
+
+        val expression = Regex(
+            """(?:mp3|m4a|oga|aac)\s*:\s*['\"]{2}\s*\+\s*(url\d+)\s*\+\s*['\"]([^'\"]+)['\"]""",
+            RegexOption.IGNORE_CASE,
+        ).find(html) ?: return null
+        val baseUrl = variables[expression.groupValues[1]].orEmpty()
+        if (!baseUrl.startsWith("http", ignoreCase = true)) return null
+        return (baseUrl + expression.groupValues[2]).replace("&amp;", "&")
     }
 
     private fun safeHost(url: String): String {

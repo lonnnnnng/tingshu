@@ -82,7 +82,7 @@ class WebSourceService {
                 Book(
                     title = title,
                     author = RuleParser.parseString(el, src.ruleSearchAuthor),
-                    cover = withPrefix(RuleParser.parseString(el, src.ruleSearchCover), src.searchCoverPrefix),
+                    cover = withPrefix(RuleParser.parseString(el, src.ruleSearchCover), src.searchCoverPrefix, src.baseUrl),
                     desc = RuleParser.parseString(el, src.ruleSearchDesc),
                     status = RuleParser.parseString(el, src.ruleSearchStatus),
                     detailUrl = withPrefix(link, src.searchLinkPrefix, src.baseUrl),
@@ -115,7 +115,11 @@ class WebSourceService {
 
         return@withContext BookDetail(
             title = RuleParser.parseString(doc, src.ruleSeasonTitle).ifBlank { book.title },
-            cover = withPrefix(RuleParser.parseString(doc, src.ruleSeasonCover), src.ruleSeasonCoverPrefix),
+            cover = withPrefix(
+                RuleParser.parseString(doc, src.ruleSeasonCover),
+                src.ruleSeasonCoverPrefix,
+                src.baseUrl,
+            ),
             author = book.author,
             desc = RuleParser.parseString(doc, src.ruleSeasonDesc).ifBlank { book.desc },
             episodes = episodes.distinctBy { it.link.ifBlank { it.title } },
@@ -305,7 +309,7 @@ class WebSourceService {
         get(name)?.takeUnless { it.isJsonNull }?.asString.orEmpty()
 
     /** URL 拼接：先加 prefix，再保证是绝对 URL */
-    private fun withPrefix(url: String, prefix: String, base: String = ""): String {
+    internal fun withPrefix(url: String, prefix: String, base: String = ""): String {
         if (url.isBlank()) return ""
         if (url.startsWith("http")) return url
         var result = if (prefix.isNotBlank() && !url.startsWith(prefix)) prefix + url else url
