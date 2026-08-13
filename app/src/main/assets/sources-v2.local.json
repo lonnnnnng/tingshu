@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 2,
+  "updatedAt": "2026-08-14T02:00:00+08:00",
+  "sources": [
+    {
+      "id": "qilin70",
+      "legacyIds": ["70ts"],
+      "name": "麒麟听书网",
+      "baseUrl": "https://m.70ts.com",
+      "enabledByDefault": true,
+      "network": {
+        "userAgent": "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
+        "headers": {
+          "Accept-Language": "zh-CN,zh;q=0.9"
+        },
+        "timeoutMs": 20000
+      },
+      "search": {
+        "request": {
+          "method": "POST_FORM",
+          "url": "/novelsearch/search/result.html",
+          "form": {"searchword": "{keyword}"},
+          "charset": "UTF-8",
+          "renderMode": "HTTP"
+        },
+        "response": {
+          "format": "HTML",
+          "list": {"selector": ".book-li"},
+          "fields": {
+            "title": {"selector": ".book-title", "value": "TEXT"},
+            "author": {"selector": ".book-meta:last-child", "value": "TEXT"},
+            "cover": {"selector": "img", "value": "ATTR", "fallbackAttributes": ["data-original", "src"], "resolveUrl": true},
+            "description": {"selector": ".book-desc", "value": "TEXT"},
+            "status": {"selector": ".book-meta:first-of-type", "value": "TEXT"},
+            "detailUrl": {"selector": "a[href^='/tingshu/']", "value": "ATTR", "attribute": "href", "resolveUrl": true}
+          }
+        }
+      },
+      "categoryGroups": [
+        {
+          "id": "audiobooks",
+          "name": "有声小说",
+          "items": [
+            {"id": "xuanhuan", "name": "玄幻武侠", "firstPageUrl": "/yousheng/xuanhuan.html", "pageUrlTemplate": "/yousheng/xuanhuan/{page}.html", "responseId": "bookList"},
+            {"id": "yule", "name": "综艺娱乐", "firstPageUrl": "/yousheng/yule.html", "pageUrlTemplate": "/yousheng/yule/{page}.html", "responseId": "bookList"},
+            {"id": "zhuanji", "name": "人物传记", "firstPageUrl": "/yousheng/zhuanji.html", "pageUrlTemplate": "/yousheng/zhuanji/{page}.html", "responseId": "bookList"},
+            {"id": "dushi", "name": "都市言情", "firstPageUrl": "/yousheng/dushi.html", "pageUrlTemplate": "/yousheng/dushi/{page}.html", "responseId": "bookList"},
+            {"id": "bjjt", "name": "评书相声", "firstPageUrl": "/yousheng/bjjt.html", "pageUrlTemplate": "/yousheng/bjjt/{page}.html", "responseId": "bookList"},
+            {"id": "junshi", "name": "军事历史", "firstPageUrl": "/yousheng/junshi.html", "pageUrlTemplate": "/yousheng/junshi/{page}.html", "responseId": "bookList"},
+            {"id": "ertong", "name": "儿童故事", "firstPageUrl": "/yousheng/ertong.html", "pageUrlTemplate": "/yousheng/ertong/{page}.html", "responseId": "bookList"},
+            {"id": "jingji", "name": "网游竞技", "firstPageUrl": "/yousheng/jingji.html", "pageUrlTemplate": "/yousheng/jingji/{page}.html", "responseId": "bookList"},
+            {"id": "lingyi", "name": "恐怖灵异", "firstPageUrl": "/yousheng/lingyi.html", "pageUrlTemplate": "/yousheng/lingyi/{page}.html", "responseId": "bookList"},
+            {"id": "tongren", "name": "职场有声", "firstPageUrl": "/yousheng/tongren.html", "pageUrlTemplate": "/yousheng/tongren/{page}.html", "responseId": "bookList"},
+            {"id": "qita", "name": "其他有声", "firstPageUrl": "/yousheng/qita.html", "pageUrlTemplate": "/yousheng/qita/{page}.html", "responseId": "bookList"}
+          ]
+        },
+        {
+          "id": "storytellers",
+          "name": "长篇评书",
+          "items": [
+            {"id": "boyin-485", "name": "单田芳", "firstPageUrl": "/boyin/485", "pageUrlTemplate": "/boyin/485/{page}", "responseId": "bookList"},
+            {"id": "boyin-490", "name": "田连元", "firstPageUrl": "/boyin/490", "pageUrlTemplate": "/boyin/490/{page}", "responseId": "bookList"},
+            {"id": "boyin-486", "name": "袁阔成", "firstPageUrl": "/boyin/486", "pageUrlTemplate": "/boyin/486/{page}", "responseId": "bookList"},
+            {"id": "boyin-103", "name": "连丽如", "firstPageUrl": "/boyin/103", "pageUrlTemplate": "/boyin/103/{page}", "responseId": "bookList"},
+            {"id": "boyin-489", "name": "张少佐", "firstPageUrl": "/boyin/489", "pageUrlTemplate": "/boyin/489/{page}", "responseId": "bookList"},
+            {"id": "boyin-101", "name": "孙一", "firstPageUrl": "/boyin/101", "pageUrlTemplate": "/boyin/101/{page}", "responseId": "bookList"},
+            {"id": "boyin-487", "name": "田战义", "firstPageUrl": "/boyin/487", "pageUrlTemplate": "/boyin/487/{page}", "responseId": "bookList"},
+            {"id": "boyin-2702", "name": "粤语评书", "firstPageUrl": "/boyin/2702", "pageUrlTemplate": "/boyin/2702/{page}", "responseId": "bookList"},
+            {"id": "boyin-2701", "name": "其他评书", "firstPageUrl": "/boyin/2701", "pageUrlTemplate": "/boyin/2701/{page}", "responseId": "bookList"}
+          ]
+        },
+        {
+          "id": "rankings",
+          "name": "排行榜",
+          "items": [
+            {"id": "postdate", "name": "入库时间", "firstPageUrl": "/top/postdate.html", "responseId": "rankingList"},
+            {"id": "lastupdate", "name": "最新更新", "firstPageUrl": "/top/lastupdate.html", "responseId": "rankingList"},
+            {"id": "dayvisit", "name": "日点击", "firstPageUrl": "/top/dayvisit.html", "responseId": "rankingList"},
+            {"id": "weekvisit", "name": "周点击", "firstPageUrl": "/top/weekvisit.html", "responseId": "rankingList"},
+            {"id": "monthvisit", "name": "月点击", "firstPageUrl": "/top/monthvisit.html", "responseId": "rankingList"},
+            {"id": "allvisit", "name": "总点击", "firstPageUrl": "/top/allvisit.html", "responseId": "rankingList"},
+            {"id": "marknum", "name": "收藏数", "firstPageUrl": "/top/marknum.html", "responseId": "rankingList"},
+            {"id": "votenum", "name": "推荐数", "firstPageUrl": "/top/votenum.html", "responseId": "rankingList"},
+            {"id": "downnum", "name": "下载数", "firstPageUrl": "/top/downnum.html", "responseId": "rankingList"}
+          ]
+        }
+      ],
+      "categoryResponses": {
+        "bookList": {
+          "format": "HTML",
+          "list": {"selector": ".book-ol > .book-li"},
+          "fields": {
+            "title": {"selector": ".book-title", "value": "TEXT"},
+            "author": {"selector": ".book-meta:last-child", "value": "TEXT"},
+            "cover": {"selector": "img.book-cover", "value": "ATTR", "fallbackAttributes": ["data-original", "src"], "resolveUrl": true},
+            "description": {"selector": ".book-desc", "value": "TEXT"},
+            "status": {"selector": ".book-meta:first-of-type", "value": "TEXT"},
+            "detailUrl": {"selector": "a[href^='/tingshu/']", "value": "ATTR", "attribute": "href", "resolveUrl": true}
+          }
+        },
+        "rankingList": {
+          "format": "HTML",
+          "list": {"selector": ".list-ul .list-li"},
+          "fields": {
+            "title": {"selector": ".list-name", "value": "TEXT"},
+            "author": {"selector": ".module-slide-author", "value": "TEXT", "transforms": [{"type": "REMOVE_PREFIX", "pattern": "演播："}]},
+            "cover": {"selector": "img.list-img", "value": "ATTR", "fallbackAttributes": ["data-original", "src"], "resolveUrl": true},
+            "status": {"selector": ".playCountText", "value": "TEXT"},
+            "detailUrl": {"selector": "a[href^='/tingshu/']", "value": "ATTR", "attribute": "href", "resolveUrl": true}
+          }
+        }
+      },
+      "detail": {
+        "request": {"method": "GET", "url": "{bookUrl}", "renderMode": "HTTP"},
+        "response": {
+          "format": "HTML",
+          "fields": {
+            "title": {"selector": ".book-title", "value": "TEXT"},
+            "cover": {"selector": "img.book-cover-1", "value": "ATTR", "fallbackAttributes": ["data-original", "src"], "resolveUrl": true},
+            "author": {"selector": ".book-rand-a:has(a[href^='/boyin/'])", "value": "TEXT", "transforms": [{"type": "REGEX_GROUP", "pattern": "演播[：:]\\s*(.+)", "group": 1}]},
+            "description": {"selector": ".book-des", "value": "TEXT"}
+          }
+        }
+      },
+      "episodes": {
+        "request": {"method": "GET", "url": "{bookUrl}", "renderMode": "HTTP"},
+        "response": {
+          "format": "HTML",
+          "list": {"selector": "#playlist a[href$='.html']"},
+          "fields": {
+            "title": {"value": "OWN_TEXT"},
+            "episodeUrl": {"value": "ATTR", "attribute": "href", "resolveUrl": true}
+          }
+        },
+        "pagination": {
+          "listSelector": ".jump-list option[value]",
+          "url": {"value": "ATTR", "attribute": "value", "resolveUrl": true}
+        }
+      },
+      "audio": {
+        "strategies": [
+          {"type": "DIRECT_MEDIA"},
+          {"type": "HTML_MEDIA_TAG"},
+          {"type": "BUILT_IN", "resolverId": "qilin70"},
+          {"type": "WEBVIEW_MEDIA_CAPTURE", "timeoutMs": 15000}
+        ]
+      },
+      "healthCheck": {
+        "keyword": "四九城往事",
+        "expectedTitleContains": "四九城往事",
+        "detailUrl": "https://m.70ts.com/tingshu/14096/",
+        "episodeUrl": "https://m.70ts.com/tingshu/14096/74241.html",
+        "requireEpisodes": true,
+        "requirePlayableAudio": true
+      }
+    }
+  ]
+}

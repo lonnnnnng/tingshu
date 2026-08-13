@@ -1,7 +1,7 @@
 package com.tingshu.app.core.player
 
 import com.tingshu.app.data.model.Episode
-import com.tingshu.app.data.model.WebSource
+import com.tingshu.app.data.source.SourceDefinition
 import java.util.UUID
 
 /**
@@ -17,11 +17,14 @@ object PlaybackQueueStore {
         val id: String = UUID.randomUUID().toString(),
         val episodes: List<Episode>,
         val bookTitle: String,
-        val source: WebSource?,
+        val source: SourceDefinition?,
         val cover: String,
         val author: String,
         val bookUrl: String,
         val currentIndex: Int,
+        val episodePageUrls: List<String> = emptyList(),
+        val loadedStartPage: Int = 0,
+        val loadedEndPage: Int = 0,
         val resolving: Boolean = false,
         val error: String? = null,
     )
@@ -29,11 +32,13 @@ object PlaybackQueueStore {
     fun install(
         episodes: List<Episode>,
         bookTitle: String,
-        source: WebSource?,
+        source: SourceDefinition?,
         cover: String,
         author: String,
         bookUrl: String,
         currentIndex: Int,
+        episodePageUrls: List<String> = emptyList(),
+        currentPageIndex: Int = 0,
     ): QueueContext {
         require(episodes.isNotEmpty()) { "播放目录不能为空" }
         val queue = QueueContext(
@@ -44,6 +49,9 @@ object PlaybackQueueStore {
             author = author,
             bookUrl = bookUrl,
             currentIndex = currentIndex.coerceIn(episodes.indices),
+            episodePageUrls = episodePageUrls.toList(),
+            loadedStartPage = currentPageIndex.coerceAtLeast(0),
+            loadedEndPage = currentPageIndex.coerceAtLeast(0),
         )
         activeQueue = queue
         return queue
@@ -68,6 +76,29 @@ object PlaybackQueueStore {
             ?: current.currentIndex.coerceIn(episodes.indices)
         return current.copy(episodes = episodes.toList(), currentIndex = updatedIndex)
             .also { activeQueue = it }
+    }
+
+    fun appendEpisodes(id: String, episodes: List<Episode>, pageIndex: Int): QueueContext? {
+        val current = get(id) ?: return null
+        if (episodes.isEmpty()) return current
+        val existing = current.episodes.map { it.link }.toSet()
+        val appended = episodes.filter { it.link !in existing }
+        return current.copy(
+            episodes = current.episodes + appended,
+            loadedEndPage = maxOf(current.loadedEndPage, pageIndex),
+        ).also { activeQueue = it }
+    }
+
+    fun prependEpisodes(id: String, episodes: List<Episode>, pageIndex: Int): QueueContext? {
+        val current = get(id) ?: return null
+        if (episodes.isEmpty()) return current
+        val existing = current.episodes.map { it.link }.toSet()
+        val prepended = episodes.filter { it.link !in existing }
+        return current.copy(
+            episodes = prepended + current.episodes,
+            currentIndex = current.currentIndex + prepended.size,
+            loadedStartPage = minOf(current.loadedStartPage, pageIndex),
+        ).also { activeQueue = it }
     }
 
     fun updateState(id: String, resolving: Boolean, error: String? = null): QueueContext? {

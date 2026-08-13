@@ -68,6 +68,8 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
     var error by remember { mutableStateOf<String?>(null) }
     var onShelf by remember { mutableStateOf(false) }
     var loadingMoreEpisodes by remember { mutableStateOf(false) }
+    var selectedEpisodePage by remember { mutableStateOf(0) }
+    val episodePageCache = remember(book?.detailUrl) { mutableMapOf<Int, List<com.tingshu.app.data.model.Episode>>() }
 
     Column(Modifier.fillMaxSize().background(Color.White)) {
         DetailTopBar(
@@ -88,6 +90,25 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
                 detail != null -> DetailContent(
                     detail = detail!!,
                     loadingMoreEpisodes = loadingMoreEpisodes,
+                    selectedPage = selectedEpisodePage,
+                    onSelectPage = { page ->
+                        if (page == selectedEpisodePage || loadingMoreEpisodes) return@DetailContent
+                        val current = detail ?: return@DetailContent
+                        loadingMoreEpisodes = true
+                        scope.launch {
+                            try {
+                                val pageEpisodes = episodePageCache[page]
+                                    ?: repository.fetchEpisodePage(current, page).also { episodePageCache[page] = it }
+                                detail = current.copy(episodes = pageEpisodes)
+                                selectedEpisodePage = page
+                                error = null
+                            } catch (exception: Exception) {
+                                error = exception.message ?: "目录分页加载失败"
+                            } finally {
+                                loadingMoreEpisodes = false
+                            }
+                        }
+                    },
                     onPlayEpisode = { index ->
                         playerViewModel.playList(
                             episodes = detail!!.episodes,
@@ -97,6 +118,8 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
                             cover = detail!!.cover,
                             author = detail!!.author,
                             bookUrl = detail!!.detailUrl,
+                            episodePageUrls = detail!!.episodePageUrls,
+                            currentPageIndex = selectedEpisodePage,
                         )
                         navController.navigate("player")
                     },
@@ -119,7 +142,7 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
                                     author = current.author,
                                     cover = current.cover,
                                     desc = current.desc,
-                                    sourceCode = current.source?.code ?: book?.sourceCode.orEmpty(),
+                                    sourceCode = current.source?.id ?: book?.sourceCode.orEmpty(),
                                     sourceName = current.source?.name.orEmpty(),
                                 ),
                             )
@@ -135,6 +158,8 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
                         cover = current.cover,
                         author = current.author,
                         bookUrl = current.detailUrl,
+                        episodePageUrls = current.episodePageUrls,
+                        currentPageIndex = selectedEpisodePage,
                     )
                     navController.navigate("player")
                 },
@@ -151,18 +176,10 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
         try {
             val initialDetail = repository.fetchDetail(book)
             detail = initialDetail
+            episodePageCache[0] = initialDetail.episodes
+            selectedEpisodePage = 0
             onShelf = AppDatabase.get().shelfDao().isOnShelf(book.detailUrl) > 0
             loading = false
-            if (initialDetail.episodePageUrls.isNotEmpty()) {
-                loadingMoreEpisodes = true
-                val remaining = repository.fetchRemainingEpisodes(initialDetail)
-                val complete = initialDetail.copy(
-                    episodes = (initialDetail.episodes + remaining)
-                        .distinctBy { it.link.ifBlank { it.title } },
-                )
-                detail = complete
-                playerViewModel.updatePlaylist(complete.episodes, complete.detailUrl)
-            }
         } catch (exception: Exception) {
             error = exception.message ?: "加载失败"
         } finally {
@@ -194,17 +211,17 @@ private fun DetailTopBar(onBack: () -> Unit, onSearch: () -> Unit) {
 private fun DetailContent(
     detail: BookDetail,
     loadingMoreEpisodes: Boolean,
+    selectedPage: Int,
+    onSelectPage: (Int) -> Unit,
     onPlayEpisode: (Int) -> Unit,
 ) {
     var descending by remember { mutableStateOf(false) }
     var descExpanded by remember(detail.detailUrl) { mutableStateOf(false) }
     var showPageDialog by remember { mutableStateOf(false) }
-    var selectedPage by remember { mutableStateOf(0) }
     val pageSize = 30
-    val pageCount = ((detail.episodes.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+    val pageCount = detail.episodePageUrls.size + 1
     val indexedEpisodes = detail.episodes.mapIndexed { index, episode -> index to episode }
-    val pageEpisodes = indexedEpisodes.drop(selectedPage * pageSize).take(pageSize)
-        .let { if (descending) it.reversed() else it }
+    val pageEpisodes = indexedEpisodes.let { if (descending) it.reversed() else it }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -221,7 +238,11 @@ private fun DetailContent(
                     Text(
                         listOf(
                             "作者：${detail.author.ifBlank { "未知" }}",
-                            if (loadingMoreEpisodes) "已加载 ${detail.episodes.size} 集" else "共 ${detail.episodes.size} 集",
+                            if (loadingMoreEpisodes) {
+                                "正在加载第 ${selectedPage + 1} 页"
+                            } else {
+                                "第 ${selectedPage + 1} / $pageCount 页 · 本页 ${detail.episodes.size} 集"
+                            },
                         ).joinToString("  "),
                         color = TingshuTextSecondary,
                         fontSize = 13.sp,
@@ -259,7 +280,8 @@ private fun DetailContent(
                 Modifier.fillMaxWidth().height(48.dp).clickable { onPlayEpisode(pair.first) }.padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text((pair.first + 1).toString(), color = TingshuTextSecondary, fontSize = 13.sp, modifier = Modifier.size(width = 36.dp, height = 20.dp))
+                val globalIndex = selectedPage * pageSize + pair.first + 1
+                Text(globalIndex.toString(), color = TingshuTextSecondary, fontSize = 13.sp, modifier = Modifier.size(width = 36.dp, height = 20.dp))
                 Text(pair.second.title, color = if (pair.first == 0) TingshuOrange else TingshuTextPrimary, fontSize = 16.sp, maxLines = 1)
             }
         }
@@ -273,13 +295,13 @@ private fun DetailContent(
                 LazyColumn(Modifier.fillMaxWidth().height(520.dp)) {
                     items(pageCount) { page ->
                         val start = page * pageSize + 1
-                        val end = minOf((page + 1) * pageSize, detail.episodes.size)
+                        val end = (page + 1) * pageSize
                         Text(
                             "第 $start - $end 集",
                             color = TingshuTextPrimary,
                             fontSize = 17.sp,
                             modifier = Modifier.fillMaxWidth().clickable {
-                                selectedPage = page
+                                onSelectPage(page)
                                 showPageDialog = false
                             }.padding(vertical = 17.dp),
                         )

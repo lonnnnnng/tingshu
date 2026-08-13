@@ -56,6 +56,27 @@ class PlaybackQueueStoreTest {
         assertEquals("解析失败", snapshot?.error)
     }
 
+    @Test
+    fun prependAndAppendEpisodes_keepCurrentChapterStable() {
+        val queue = installQueue(currentIndex = 0)
+        val prepended = PlaybackQueueStore.prependEpisodes(
+            queue.id,
+            listOf(Episode("前一章", "episode-0")),
+            pageIndex = 0,
+        )
+        assertEquals("episode-1", prepended?.episodes?.get(prepended.currentIndex)?.link)
+        assertEquals(1, prepended?.currentIndex)
+        assertEquals(0, prepended?.loadedStartPage)
+
+        val appended = PlaybackQueueStore.appendEpisodes(
+            queue.id,
+            listOf(Episode("后一章", "episode-4")),
+            pageIndex = 2,
+        )
+        assertEquals("episode-4", appended?.episodes?.last()?.link)
+        assertEquals(2, appended?.loadedEndPage)
+    }
+
     private fun installQueue(currentIndex: Int): PlaybackQueueStore.QueueContext {
         return PlaybackQueueStore.install(
             episodes = listOf(

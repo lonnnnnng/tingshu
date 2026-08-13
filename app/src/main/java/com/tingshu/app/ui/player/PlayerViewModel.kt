@@ -11,7 +11,7 @@ import com.tingshu.app.core.player.PlaybackQueueStore
 import com.tingshu.app.data.db.History
 import com.tingshu.app.data.model.Book
 import com.tingshu.app.data.model.Episode
-import com.tingshu.app.data.model.WebSource
+import com.tingshu.app.data.source.SourceDefinition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -103,12 +103,14 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
     fun playList(
         episodes: List<Episode>,
         bookTitle: String,
-        source: WebSource?,
+        source: SourceDefinition?,
         startIndex: Int = 0,
         cover: String = "",
         author: String = "",
         bookUrl: String = "",
         startPositionMs: Long = 0L,
+        episodePageUrls: List<String> = emptyList(),
+        currentPageIndex: Int = 0,
     ) {
         val queue = PlaybackQueueStore.install(
             episodes = episodes,
@@ -118,6 +120,8 @@ class PlayerViewModel(private val playerManager: PlayerManager) : ViewModel() {
             author = author,
             bookUrl = bookUrl,
             currentIndex = startIndex,
+            episodePageUrls = episodePageUrls,
+            currentPageIndex = currentPageIndex,
         )
         applyQueue(queue)
         _isResolving.value = true

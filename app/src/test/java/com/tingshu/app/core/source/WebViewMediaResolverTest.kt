@@ -1,6 +1,7 @@
 package com.tingshu.app.core.source
 
-import com.tingshu.app.data.model.WebSource
+import com.tingshu.app.data.source.NetworkSpec
+import com.tingshu.app.data.source.SourceDefinition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,7 +28,7 @@ class WebViewMediaResolverTest {
 
     @Test
     fun playbackHeaders_prefersCapturedContextAndKeepsSourceUserAgentFallback() {
-        val source = WebSource(userAgent = "Source UA")
+        val source = SourceDefinition(network = NetworkSpec(userAgent = "Source UA"))
         val headers = WebViewMediaResolver.playbackHeaders(
             episodeLink = "https://source.example/play/1",
             source = source,
@@ -47,7 +48,7 @@ class WebViewMediaResolverTest {
     fun playbackHeaders_usesBrowserUserAgentWhenSourceDoesNotSpecifyOne() {
         val headers = WebViewMediaResolver.playbackHeaders(
             episodeLink = "https://source.example/play/1",
-            source = WebSource(),
+            source = SourceDefinition(),
             capturedHeaders = emptyMap(),
             browserUserAgent = "Browser UA",
         )

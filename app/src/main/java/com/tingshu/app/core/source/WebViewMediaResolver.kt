@@ -10,7 +10,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.tingshu.app.data.model.ResolvedAudio
-import com.tingshu.app.data.model.WebSource
+import com.tingshu.app.data.source.SourceDefinition
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.Locale
@@ -45,7 +45,7 @@ object WebViewMediaResolver {
 
     suspend fun resolve(
         episodeLink: String,
-        source: WebSource?,
+        source: SourceDefinition?,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     ): ResolvedAudio {
         check(::applicationContext.isInitialized) { "WebView 音频解析器尚未初始化" }
@@ -56,7 +56,7 @@ object WebViewMediaResolver {
             val capturedRequest = CompletableDeferred<CapturedMediaRequest>()
             val candidateHeaders = ConcurrentHashMap<String, Map<String, String>>()
             val browserUserAgent = withContext(Dispatchers.Main.immediate) {
-                source?.userAgent?.takeIf { it.isNotBlank() }
+                source?.network?.userAgent?.takeIf { it.isNotBlank() }
                     ?: WebSettings.getDefaultUserAgent(applicationContext)
             }
             val webView = withContext(Dispatchers.Main.immediate) {
@@ -64,7 +64,7 @@ object WebViewMediaResolver {
             }
             try {
                 withContext(Dispatchers.Main.immediate) {
-                    val initialHeaders = source?.userAgent
+                    val initialHeaders = source?.network?.userAgent
                         ?.takeIf { it.isNotBlank() }
                         ?.let { mapOf("User-Agent" to it) }
                         .orEmpty()
@@ -120,7 +120,7 @@ object WebViewMediaResolver {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(
         episodeLink: String,
-        source: WebSource?,
+        source: SourceDefinition?,
         browserUserAgent: String,
         candidateHeaders: ConcurrentHashMap<String, Map<String, String>>,
     ): WebView {
@@ -222,7 +222,7 @@ object WebViewMediaResolver {
 
     internal fun playbackHeaders(
         episodeLink: String,
-        source: WebSource?,
+        source: SourceDefinition?,
         capturedHeaders: Map<String, String>,
         browserUserAgent: String = "",
     ): Map<String, String> = buildMap {
@@ -230,7 +230,7 @@ object WebViewMediaResolver {
         capturedHeaders.headerValue("Origin").takeIf { it.isNotBlank() }?.let { put("Origin", it) }
         capturedHeaders.headerValue("Accept").takeIf { it.isNotBlank() }?.let { put("Accept", it) }
         capturedHeaders.headerValue("User-Agent")
-            .ifBlank { source?.userAgent.orEmpty() }
+            .ifBlank { source?.network?.userAgent.orEmpty() }
             .ifBlank { browserUserAgent }
             .takeIf { it.isNotBlank() }
             ?.let { put("User-Agent", it) }

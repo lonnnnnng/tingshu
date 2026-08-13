@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 2,
+  "updatedAt": "2026-08-14T02:00:00+08:00",
+  "sources": [{
+    "id": "qilin70",
+    "legacyIds": ["70ts"],
+    "name": "麒麟听书网",
+    "baseUrl": "https://m.70ts.com",
+    "network": {},
+    "search": {
+      "request": {"method": "POST_FORM", "url": "/novelsearch/search/result.html", "form": {"searchword": "{keyword}"}},
+      "response": {"list": {"selector": ".book-li"}, "fields": {
+        "title": {"selector": ".book-title", "value": "TEXT"},
+        "cover": {"selector": "img", "value": "ATTR", "fallbackAttributes": ["data-original", "src"], "resolveUrl": true},
+        "detailUrl": {"selector": "a", "value": "ATTR", "attribute": "href", "resolveUrl": true}
+      }}
+    },
+    "categoryGroups": [
+      {"id": "audiobooks", "name": "有声小说", "items": [
+        {"id": "dushi", "name": "都市", "firstPageUrl": "/yousheng/dushi.html", "pageUrlTemplate": "/yousheng/dushi/{page}.html", "responseId": "bookList"}
+      ]},
+      {"id": "storytellers", "name": "长篇评书", "items": [
+        {"id": "boyin-485", "name": "单田芳", "firstPageUrl": "/boyin/485", "pageUrlTemplate": "/boyin/485/{page}", "responseId": "bookList"}
+      ]},
+      {"id": "rankings", "name": "排行榜", "items": [
+        {"id": "allvisit", "name": "总点击", "firstPageUrl": "/top/allvisit.html", "responseId": "rankingList"}
+      ]}
+    ],
+    "categoryResponses": {
+      "bookList": {"list": {"selector": ".book-ol > .book-li"}, "fields": {
+        "title": {"selector": ".book-title", "value": "TEXT"},
+        "cover": {"selector": "img.book-cover", "value": "ATTR", "fallbackAttributes": ["data-original", "src"], "resolveUrl": true},
+        "detailUrl": {"selector": "a[href^='/tingshu/']", "value": "ATTR", "attribute": "href", "resolveUrl": true}
+      }},
+      "rankingList": {"list": {"selector": ".list-ul .list-li"}, "fields": {
+        "title": {"selector": ".list-name", "value": "TEXT"},
+        "cover": {"selector": "img.list-img", "value": "ATTR", "fallbackAttributes": ["data-original", "src"], "resolveUrl": true},
+        "detailUrl": {"selector": "a[href^='/tingshu/']", "value": "ATTR", "attribute": "href", "resolveUrl": true}
+      }}
+    },
+    "detail": {"request": {"url": "{bookUrl}"}, "response": {"fields": {
+      "title": {"selector": ".book-title", "value": "TEXT"},
+      "cover": {"selector": ".book-cover-1", "value": "ATTR", "attribute": "src", "resolveUrl": true},
+      "author": {"selector": ".book-rand-a:has(a[href^='/boyin/'])", "value": "TEXT", "transforms": [{"type": "REGEX_GROUP", "pattern": "演播[：:]\\s*(.+)", "group": 1}]}
+    }}},
+    "episodes": {
+      "request": {"url": "{bookUrl}"},
+      "response": {"list": {"selector": "#playlist a"}, "fields": {
+        "title": {"value": "OWN_TEXT"},
+        "episodeUrl": {"value": "ATTR", "attribute": "href", "resolveUrl": true}
+      }},
+      "pagination": {"listSelector": ".jump-list option", "url": {"value": "ATTR", "attribute": "value", "resolveUrl": true}}
+    },
+    "audio": {"strategies": [{"type": "BUILT_IN", "resolverId": "qilin70"}]},
+    "healthCheck": {"keyword": "四九城往事", "episodeUrl": "https://m.70ts.com/tingshu/14096/74241.html"}
+  }]
+}

@@ -1,5 +1,6 @@
 package com.tingshu.app.core.source
 
+import com.tingshu.app.core.source.v2.Qilin70AudioResolver
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -24,7 +25,7 @@ class AudioUrlResolverTest {
 
         assertEquals(
             "https://audio.example.com/book/1.mp3?token=abc&x=1",
-            AudioUrlResolver.parseEmbeddedMediaUrl(html),
+            Qilin70AudioResolver.parseEmbeddedMediaUrl(html),
         )
     }
 
@@ -34,23 +35,7 @@ class AudioUrlResolverTest {
 
         assertEquals(
             "https://cdn.example.com/episode.m4a",
-            AudioUrlResolver.parseEmbeddedMediaUrl(html),
-        )
-    }
-
-    @Test
-    fun `extracts direct media url from player variable`() {
-        val html = """
-            <script>
-              var vid="20950";
-              var now="https://aod.example.com/book/episode.m4a";
-              var pn="mp3";
-            </script>
-        """.trimIndent()
-
-        assertEquals(
-            "https://aod.example.com/book/episode.m4a",
-            AudioUrlResolver.parseEmbeddedMediaUrl(html),
+            Qilin70AudioResolver.parseEmbeddedMediaUrl(html),
         )
     }
 
@@ -68,7 +53,24 @@ class AudioUrlResolverTest {
 
         assertEquals(
             "https://vohwod-sign.qtfm.cn/m4a/audio_24.m4a?auth_key=expires-signature&quality=24",
-            AudioUrlResolver.parseEmbeddedMediaUrl(html),
+            Qilin70AudioResolver.parseEmbeddedMediaUrl(html),
+        )
+    }
+
+    @Test
+    fun `joins mobile 70ts literal prefix with murl suffix`() {
+        val html = """
+            <script>
+              murl6713990569 = '.mp3';
+              \$(this).jPlayer("setMedia", {
+                mp3:'https://audio.example/凡人修仙传/0001'+murl6713990569+''
+              });
+            </script>
+        """.trimIndent()
+
+        assertEquals(
+            "https://audio.example/凡人修仙传/0001.mp3",
+            Qilin70AudioResolver.parseEmbeddedMediaUrl(html),
         )
     }
 }

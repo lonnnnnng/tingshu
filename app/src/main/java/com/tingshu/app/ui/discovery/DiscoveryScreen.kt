@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +50,7 @@ import coil.compose.AsyncImage
 import com.tingshu.app.App
 import com.tingshu.app.data.model.Book
 import com.tingshu.app.data.model.BookCategory
-import com.tingshu.app.data.model.WebSource
+import com.tingshu.app.data.source.SourceDefinition
 import com.tingshu.app.ui.components.ThinDivider
 import com.tingshu.app.ui.navigation.NavState
 import com.tingshu.app.ui.theme.TingshuOrange
@@ -61,7 +62,7 @@ import com.tingshu.app.ui.theme.TingshuTextSecondary
 import kotlinx.coroutines.launch
 
 /**
- * 发现页高度还原旧 App：站源胶囊、横向分类和紧凑书目行。
+ * 发现页沿用旧 App 的紧凑书目布局；分类内容以当前站点实际分类页为准。
  *
  * @author long
  */
@@ -70,9 +71,10 @@ fun DiscoveryScreen(navController: NavHostController) {
     val repository = remember { App.instance.sourceRepository }
     val defaultCode by repository.defaultSourceCode.collectAsState()
     val scope = rememberCoroutineScope()
-    var source by remember { mutableStateOf<WebSource?>(null) }
+    var source by remember { mutableStateOf<SourceDefinition?>(null) }
     var categories by remember { mutableStateOf<List<BookCategory>>(emptyList()) }
     var selectedCategory by remember { mutableIntStateOf(0) }
+    var categoryPanelVisible by remember { mutableStateOf(false) }
     var books by remember { mutableStateOf<List<Book>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -107,12 +109,15 @@ fun DiscoveryScreen(navController: NavHostController) {
             onSearch = { navController.navigate("search") },
         )
         if (categories.isNotEmpty()) {
-            CategoryTabs(
+            CategorySelector(
                 categories = categories,
                 selectedIndex = selectedCategory,
+                expanded = categoryPanelVisible,
+                onExpandedChange = { categoryPanelVisible = it },
                 onSelected = { index ->
                     selectedCategory = index
-                    val currentSource = source ?: return@CategoryTabs
+                    categoryPanelVisible = false
+                    val currentSource = source ?: return@CategorySelector
                     loading = true
                     scope.launch {
                         try {
@@ -146,7 +151,7 @@ fun DiscoveryScreen(navController: NavHostController) {
 }
 
 @Composable
-private fun DiscoveryTopBar(source: WebSource?, onSourceClick: () -> Unit, onSearch: () -> Unit) {
+private fun DiscoveryTopBar(source: SourceDefinition?, onSourceClick: () -> Unit, onSearch: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, end = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -180,34 +185,78 @@ private fun DiscoveryTopBar(source: WebSource?, onSourceClick: () -> Unit, onSea
 }
 
 @Composable
-private fun CategoryTabs(
+private fun CategorySelector(
     categories: List<BookCategory>,
     selectedIndex: Int,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     onSelected: (Int) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(42.dp).horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 15.dp),
-    ) {
-        categories.forEachIndexed { index, category ->
-            Column(
-                modifier = Modifier
-                    .height(42.dp)
-                    .clickable { onSelected(index) }
-                    .padding(horizontal = 13.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Bottom,
+    val selected = categories[selectedIndex.coerceIn(categories.indices)]
+    var visibleGroupId by remember(selected.groupId, expanded) { mutableStateOf(selected.groupId) }
+    val groups = categories.distinctBy { it.groupId }
+    val visibleCategories = categories.filter { it.groupId == visibleGroupId }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clickable { onExpandedChange(!expanded) }
+                .padding(horizontal = 17.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("分类", color = TingshuTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "${selected.groupName} · ${selected.name}",
+                color = TingshuTextSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f).padding(start = 14.dp),
+            )
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = if (expanded) "收起分类" else "展开分类",
+                tint = TingshuTextDisabled,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        if (expanded) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = category.name,
-                    color = if (index == selectedIndex) TingshuTextPrimary else TingshuTextDisabled,
-                    fontSize = if (index == selectedIndex) 15.sp else 14.sp,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                Box(
-                    Modifier
-                        .size(width = 20.dp, height = 2.dp)
-                        .background(if (index == selectedIndex) TingshuOrange else androidx.compose.ui.graphics.Color.Transparent),
-                )
+                groups.forEach { group ->
+                    val active = group.groupId == visibleGroupId
+                    Text(
+                        text = group.groupName,
+                        color = if (active) TingshuOrange else TingshuTextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.clickable { visibleGroupId = group.groupId }.padding(horizontal = 11.dp, vertical = 10.dp),
+                    )
+                }
+            }
+            // 70ts 当前最大分组为 11 项，固定四列可避免分类名称改变时挤压或跳动。
+            visibleCategories.chunked(4).forEach { rowCategories ->
+                Row(Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 8.dp)) {
+                    rowCategories.forEach { category ->
+                        val index = categories.indexOfFirst { it.id == category.id }
+                        val active = index == selectedIndex
+                        Box(
+                            modifier = Modifier.weight(1f).height(38.dp).clickable { onSelected(index) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = category.name,
+                                color = if (active) TingshuOrange else TingshuText,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    repeat(4 - rowCategories.size) { Box(Modifier.weight(1f).width(1.dp)) }
+                }
             }
         }
     }

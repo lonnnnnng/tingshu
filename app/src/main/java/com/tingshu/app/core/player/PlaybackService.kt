@@ -19,6 +19,8 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.tingshu.app.core.source.AudioUrlResolver
+import com.tingshu.app.App
+import com.tingshu.app.data.model.BookDetail
 import com.tingshu.app.data.model.ResolvedAudio
 import com.tingshu.app.ui.MainActivity
 import kotlinx.coroutines.CancellationException
@@ -148,8 +150,75 @@ class PlaybackService : MediaSessionService() {
     private fun requestRelativeChapter(offset: Int) {
         val queue = PlaybackQueueStore.snapshot() ?: return
         val targetIndex = queue.currentIndex + offset
-        if (targetIndex !in queue.episodes.indices) return
+        if (targetIndex !in queue.episodes.indices) {
+            // 懒分页队列在当前页末尾按需抓下一页，避免首次打开详情就请求数百页目录。
+            if (offset > 0 && targetIndex == queue.episodes.size && queue.loadedEndPage + 1 < queue.episodePageUrls.size + 1) {
+                requestNextPage(queue)
+            } else if (offset < 0 && targetIndex < 0 && queue.loadedStartPage > 0) {
+                requestPreviousPage(queue)
+            }
+            return
+        }
         requestChapter(queue.id, targetIndex, 0L)
+    }
+
+    private fun requestNextPage(queue: PlaybackQueueStore.QueueContext) {
+        val nextPage = queue.loadedEndPage + 1
+        val source = queue.source ?: return
+        queue.episodePageUrls.getOrNull(nextPage - 1) ?: return
+        val requestGeneration = ++resolutionGeneration
+        resolveJob?.cancel()
+        resolveJob = serviceScope.launch {
+            try {
+                val nextEpisodes = App.instance.sourceRepository.fetchEpisodePage(
+                    BookDetail(
+                        title = queue.bookTitle,
+                        cover = queue.cover,
+                        author = queue.author,
+                        detailUrl = queue.bookUrl,
+                        source = source,
+                        episodePageUrls = queue.episodePageUrls,
+                    ),
+                    nextPage,
+                )
+                if (requestGeneration != resolutionGeneration) return@launch
+                val expanded = PlaybackQueueStore.appendEpisodes(queue.id, nextEpisodes, nextPage) ?: return@launch
+                requestChapter(expanded.id, expanded.currentIndex + 1, 0L)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                broadcastChapterState(queue, resolving = false, error = exception.message ?: "下一页目录加载失败")
+            }
+        }
+    }
+
+    private fun requestPreviousPage(queue: PlaybackQueueStore.QueueContext) {
+        val previousPage = queue.loadedStartPage - 1
+        val source = queue.source ?: return
+        val requestGeneration = ++resolutionGeneration
+        resolveJob?.cancel()
+        resolveJob = serviceScope.launch {
+            try {
+                val previousEpisodes = App.instance.sourceRepository.fetchEpisodePage(
+                    BookDetail(
+                        title = queue.bookTitle,
+                        cover = queue.cover,
+                        author = queue.author,
+                        detailUrl = queue.bookUrl,
+                        source = source,
+                        episodePageUrls = queue.episodePageUrls,
+                    ),
+                    previousPage,
+                )
+                if (requestGeneration != resolutionGeneration) return@launch
+                val expanded = PlaybackQueueStore.prependEpisodes(queue.id, previousEpisodes, previousPage) ?: return@launch
+                requestChapter(expanded.id, expanded.currentIndex - 1, 0L)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                broadcastChapterState(queue, resolving = false, error = exception.message ?: "上一页目录加载失败")
+            }
+        }
     }
 
     private fun requestChapter(queueId: String, index: Int, startPositionMs: Long) {
@@ -216,7 +285,7 @@ class PlaybackService : MediaSessionService() {
                 episodeTitle = episode.title,
                 episodeUrl = episode.link,
                 cover = queue.cover,
-                sourceCode = queue.source?.code.orEmpty(),
+                sourceCode = queue.source?.id.orEmpty(),
                 sourceName = queue.source?.name.orEmpty(),
             ),
         )

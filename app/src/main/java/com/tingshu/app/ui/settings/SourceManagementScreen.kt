@@ -1,7 +1,6 @@
 package com.tingshu.app.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,8 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -43,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.tingshu.app.App
-import com.tingshu.app.data.model.WebSource
+import com.tingshu.app.data.source.SourceDefinition
 import com.tingshu.app.ui.components.ThinDivider
 import com.tingshu.app.ui.theme.TingshuDivider
 import com.tingshu.app.ui.theme.TingshuOrange
@@ -54,7 +51,7 @@ import com.tingshu.app.ui.theme.TingshuTextSecondary
 import kotlinx.coroutines.launch
 
 /**
- * 管理 GitHub book.json 中的远程书源；启用状态和默认源只保存在本机。
+ * 管理本地 V2 书源；协议稳定并完成真机闭环前不允许远程配置改变运行时行为。
  *
  * @author long
  */
@@ -64,7 +61,6 @@ fun SourceManagementScreen(navController: NavHostController) {
     val sources by repository.sources.collectAsState()
     val enabledCodes by repository.enabledSourceCodes.collectAsState()
     val defaultCode by repository.defaultSourceCode.collectAsState()
-    val configUrl by repository.configUrl.collectAsState()
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -102,18 +98,9 @@ fun SourceManagementScreen(navController: NavHostController) {
         }
         ThinDivider()
         Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Text("book.json 地址", color = TingshuTextPrimary, fontSize = 15.sp)
-            BasicTextField(
-                value = configUrl,
-                onValueChange = repository::updateConfigUrl,
-                singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = TingshuText, fontSize = 13.sp),
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(38.dp)
-                    .border(0.5.dp, Color(0xFFE3E3E3), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-            )
+            Text("本地书源 V2", color = TingshuTextPrimary, fontSize = 15.sp)
             Text(
-                "启用的书源参与搜索；点选左侧设为发现页默认源。",
+                "当前仅加载已校验的麒麟听书网；启用的书源参与搜索，点选左侧设为默认源。",
                 color = TingshuTextSecondary,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 10.dp),
@@ -130,13 +117,13 @@ fun SourceManagementScreen(navController: NavHostController) {
                 .background(Color.White).padding(horizontal = 20.dp, vertical = 10.dp))
         }
         LazyColumn(Modifier.fillMaxSize().background(Color.White)) {
-            items(sources, key = { it.code }) { source ->
+            items(sources, key = { it.id }) { source ->
                 SourceRow(
                     source = source,
-                    enabled = source.code in enabledCodes,
-                    isDefault = source.code == defaultCode,
-                    onEnabledChange = { repository.setSourceEnabled(source.code, it) },
-                    onDefault = { repository.setDefaultSource(source.code) },
+                    enabled = source.id in enabledCodes,
+                    isDefault = source.id == defaultCode,
+                    onEnabledChange = { repository.setSourceEnabled(source.id, it) },
+                    onDefault = { repository.setDefaultSource(source.id) },
                 )
                 Box(Modifier.fillMaxWidth().padding(start = 20.dp).height(0.5.dp).background(TingshuDivider))
             }
@@ -146,7 +133,7 @@ fun SourceManagementScreen(navController: NavHostController) {
 
 @Composable
 private fun SourceRow(
-    source: WebSource,
+    source: SourceDefinition,
     enabled: Boolean,
     isDefault: Boolean,
     onEnabledChange: (Boolean) -> Unit,
