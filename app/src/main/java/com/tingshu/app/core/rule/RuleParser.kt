@@ -20,9 +20,8 @@ object RuleParser {
      */
     fun selectElements(root: Element, rule: String): Elements {
         if (rule.isBlank()) return Elements()
-        // 规则可能包含 @属性 提取，先去掉最后的属性段（列表规则通常不带）
-        val cleanRule = if (rule.contains('@')) rule.substring(0, rule.lastIndexOf('@')) else rule
-        val segments = cleanRule.split("@")
+        // 列表规则的每个 @ 段都是选择器，例如 `.jump-list@tag.option`，不能丢弃末段。
+        val segments = rule.split("@")
         var current: Elements = Elements(root)
         for (seg in segments) {
             if (seg.isBlank()) continue
@@ -47,6 +46,7 @@ object RuleParser {
     fun parseString(element: Element?, rule: String): String {
         if (element == null || rule.isBlank()) return ""
         if (!rule.contains('@')) {
+            if (rule in DIRECT_VALUE_RULES) return extractAttr(element, rule).trim()
             // 无 @，整段作为选择器取文本
             val el = selectFirst(element, rule) ?: return ""
             return el.text().trim()
@@ -123,4 +123,14 @@ object RuleParser {
             else -> el.attr(attr)
         }
     }
+
+    private val DIRECT_VALUE_RULES = setOf(
+        "text",
+        "ownText",
+        "html",
+        "value",
+        "href",
+        "src",
+        "data-original",
+    )
 }

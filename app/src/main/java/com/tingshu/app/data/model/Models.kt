@@ -70,13 +70,37 @@ data class Book(
     val desc: String = "",
     val status: String = "",
     val detailUrl: String = "",
+    val sourceCode: String = "",
+    val sourceName: String = "",
     val source: WebSource? = null,
+)
+
+/** 发现页分类由书源配置生成，页面 URL 使用显式模板解析。 */
+data class BookCategory(
+    val id: String,
+    val name: String,
+    val firstPageUrl: String = "",
+    val pageUrlTemplate: String,
 )
 
 /** 章节 */
 data class Episode(
     val title: String,
     val link: String = "",
+)
+
+/**
+ * 可直接交给播放器的媒体请求。部分书源依赖 Referer、Cookie 或短时签名地址，
+ * 因此解析结果必须连同请求上下文一起传递，不能只保留 URL。
+ *
+ * @author long
+ */
+data class ResolvedAudio(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val cookies: String = "",
+    val expiresAtEpochMs: Long? = null,
+    val contentType: String = "",
 )
 
 /** 书籍详情（含目录） */
@@ -86,6 +110,7 @@ data class BookDetail(
     val author: String = "",
     val desc: String = "",
     val episodes: List<Episode> = emptyList(),
+    val episodePageUrls: List<String> = emptyList(),
     val detailUrl: String = "",
     val source: WebSource? = null,
 )

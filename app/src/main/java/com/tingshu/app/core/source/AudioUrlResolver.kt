@@ -1,8 +1,13 @@
 package com.tingshu.app.core.source
 
 import com.tingshu.app.core.network.HttpClient
+import com.tingshu.app.data.model.ResolvedAudio
 import com.tingshu.app.data.model.WebSource
+import java.net.URI
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 音频地址解析器
@@ -18,33 +23,45 @@ object AudioUrlResolver {
      * 从章节链接解析真实音频地址。
      * 若链接本身就是音频文件（.mp3/.m4a/.aac 结尾）则直接返回。
      */
-    suspend fun resolve(episodeLink: String, source: WebSource?): String {
+    suspend fun resolve(episodeLink: String, source: WebSource?): ResolvedAudio = withContext(Dispatchers.IO) {
         val lower = episodeLink.lowercase()
-        if (lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".aac") || lower.endsWith(".wav") || lower.endsWith(".flac")) {
-            return episodeLink
+        if (DIRECT_MEDIA_EXTENSIONS.any { lower.substringBefore('?').endsWith(it) }) {
+            return@withContext ResolvedAudio(
+                url = episodeLink,
+                headers = playbackHeaders(episodeLink, source),
+            )
         }
         android.util.Log.d("TingShu", "AudioUrlResolver.resolve link=$episodeLink")
-        try {
-            val resolved = resolveFromPlayerPage(episodeLink, source)
-            android.util.Log.d("TingShu", "AudioUrlResolver resolved=$resolved")
-            return resolved
-        } catch (e: Exception) {
-            android.util.Log.e("TingShu", "AudioUrlResolver fail: ${e.message}")
-
-            // 兜底：直接返回原链接（可能部分站点链接即音频）
-            return episodeLink
+        val resolved = try {
+            resolveFromPlayerPage(episodeLink, source)
+        } catch (exception: Exception) {
+            if (exception is CancellationException) throw exception
+            // 静态 HTML 解析是快速路径；动态 token、XHR 或反爬页面统一交给受控 WebView 兜底。
+            android.util.Log.w(
+                "TingShu",
+                "Static audio resolution failed, fallback to WebView: ${exception.message}",
+            )
+            WebViewMediaResolver.resolve(episodeLink, source)
         }
+        android.util.Log.d("TingShu", "AudioUrlResolver resolvedHost=${safeHost(resolved.url)}")
+        return@withContext resolved
     }
 
-    private suspend fun resolveFromPlayerPage(episodeLink: String, source: WebSource?): String {
+    private fun resolveFromPlayerPage(episodeLink: String, source: WebSource?): ResolvedAudio {
         val ua = source?.userAgent ?: ""
-        val referer = source?.baseUrl ?: ""
 
         // 1. 抓章节播放页，找 iframe
         val pageHtml = HttpClient.get(episodeLink, ua)
+        parseEmbeddedMediaUrl(pageHtml)?.let { mediaUrl ->
+            return ResolvedAudio(
+                url = encodeChinese(mediaUrl),
+                headers = playbackHeaders(episodeLink, source),
+            )
+        }
         val iframeMatch = Regex("""<iframe[^>]*src="(/player/[^"]+)"""", RegexOption.IGNORE_CASE).find(pageHtml)
             ?: Regex("""src="([^"]*player[^"]+)"""", RegexOption.IGNORE_CASE).find(pageHtml)
-        val iframePath = iframeMatch?.groupValues?.get(1) ?: return episodeLink
+        val iframePath = iframeMatch?.groupValues?.get(1)
+            ?: throw AudioResolutionException("章节页未找到播放器入口")
 
         val domainBase = Regex("(https?://[^/]+)").find(episodeLink)?.groupValues?.get(1) ?: ""
         val playerUrl = if (iframePath.startsWith("http")) iframePath else domainBase + iframePath
@@ -58,15 +75,53 @@ object AudioUrlResolver {
         // url 变量可能偶发为空，重试获取
         for (attempt in 0 until 4) {
             val ph = if (attempt == 0) playerHtml else HttpClient.get(playerUrl, ua, referer = episodeLink)
+            parseEmbeddedMediaUrl(ph)?.let { embeddedUrl ->
+                return ResolvedAudio(
+                    url = encodeChinese(embeddedUrl),
+                    headers = playbackHeaders(episodeLink, source),
+                )
+            }
             val urlVar = Regex("""(?<![m])url\d+\s*=\s*'([^']+)'""").find(ph)
             val murlVar = Regex("""murl\d+\s*=\s*'([^']+)'""").find(ph)
             val b = urlVar?.groupValues?.get(1) ?: ""
             val suf = murlVar?.groupValues?.get(1) ?: ""
             if (b.isNotBlank()) { base = b; suffix = suf; break }
         }
-        if (base.isBlank()) return episodeLink
+        if (base.isBlank()) {
+            throw AudioResolutionException("播放器未返回真实音频地址")
+        }
 
-        return encodeChinese(base + suffix)
+        return ResolvedAudio(
+            url = encodeChinese(base + suffix),
+            headers = playbackHeaders(episodeLink, source),
+        )
+    }
+
+    private fun playbackHeaders(episodeLink: String, source: WebSource?): Map<String, String> {
+        return buildMap {
+            put("Referer", episodeLink)
+            source?.userAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
+        }
+    }
+
+    /**
+     * 新版 70ts 会把最终地址直接写入 jPlayer 的 mp3/m4a 字段，而旧版才使用
+     * urlNNN + murlNNN 变量；两种结构并存时优先取已经完整生成的媒体地址。
+     */
+    internal fun parseEmbeddedMediaUrl(html: String): String? {
+        val normalizedHtml = html.replace("\\/", "/")
+        val patterns = listOf(
+            Regex("""(?:mp3|m4a|oga|aac)\s*:\s*['\"](https?://[^'\"]+)['\"]""", RegexOption.IGNORE_CASE),
+            Regex("""<(?:audio|video|source)[^>]+src\s*=\s*['\"]([^'\"]+)['\"]""", RegexOption.IGNORE_CASE),
+            Regex("""(?:var\s+)?(?:now|playUrl|audioUrl)\s*=\s*['\"](https?://[^'\"]+)['\"]""", RegexOption.IGNORE_CASE),
+        )
+        return patterns.firstNotNullOfOrNull { pattern ->
+            pattern.find(normalizedHtml)?.groupValues?.getOrNull(1)?.takeIf { it.startsWith("http") }
+        }?.replace("&amp;", "&")
+    }
+
+    private fun safeHost(url: String): String {
+        return runCatching { URI(url).host }.getOrNull().orEmpty().ifBlank { "unknown" }
     }
 
     /** 对 URL 中的中文字符做 URL 编码（音频服务器要求） */
@@ -77,4 +132,8 @@ object AudioUrlResolver {
             if (part.any { it.code > 127 }) URLEncoder.encode(part, "UTF-8") else part
         }
     }
+
+    private val DIRECT_MEDIA_EXTENSIONS = setOf(".mp3", ".m4a", ".aac", ".wav", ".flac", ".m3u8")
 }
+
+class AudioResolutionException(message: String) : Exception(message)

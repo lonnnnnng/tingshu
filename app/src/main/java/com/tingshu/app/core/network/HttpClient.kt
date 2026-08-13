@@ -22,6 +22,9 @@ object HttpClient {
             .url(url)
             .header("User-Agent", userAgent.ifBlank { DEFAULT_UA })
             .header("Referer", referer.ifBlank { url })
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.7")
+            .header("Cache-Control", "no-cache")
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")

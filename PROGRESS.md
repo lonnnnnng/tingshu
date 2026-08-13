@@ -1,109 +1,65 @@
-# 听书 App 开发进度存档
+# 听书 App 开发进度
 
-> 存档时间：2026-08-13
-> 项目路径：`deliver/tingshu-new/`
-> 用途：基于逆向分析小听书 App 后，用 **Kotlin + Jetpack Compose** 重新开发的新应用
+> 更新时间：2026-08-13（北京时间）
+> 项目：`/Users/long/Documents/CodexProjects/book/new`
 
----
+## 当前结论
 
-## 一、当前状态总览
+项目已从“播放器 UI 能打开”推进到“真实媒体解析、真机播放、历史续播”闭环。产品保持三栏，不增加电台；UI 继续以旧 APK 的反编译布局和现有截图为基准。
 
-| 项 | 状态 |
+| 能力 | 当前状态 |
 |---|---|
-| 工程编译打包 | ✅ BUILD SUCCESSFUL（`app-debug.apk` 20MB） |
-| 安装到 Redmi | ✅ 已安装 `com.tingshu.app` |
-| 启动 + 底部导航 | ✅ 正常（书架/发现/设置） |
-| 书源加载 | ✅ 从 GitHub 加载 book.json（5 个书源）成功 |
-| 多书源搜索 | ✅ 麒麟听书网搜"斗破苍穹"出结果（书名/作者/简介/书源名正确） |
-| 详情页 + 目录抓取 | ✅ 麒麟显示"共 1 集 / 第0000章_开场" |
-| 播放器 UI + 链路 | ✅ 播放页正常，ExoPlayer 能加载（Source error = URL 需解析） |
-| **音频地址解析** | ⚠️ **调试中**（麒麟反爬，见第三节） |
+| Debug 单测与 APK | 9 个单测通过，Debug APK 构建成功 |
+| 真机安装 | Redmi Note 8 Pro 已验证 |
+| 三栏导航 | 发现 / 书架 / 设置 |
+| 书源管理 | GitHub 地址可编辑，书源可启停、可设默认 |
+| 分类、搜索、详情、分页目录 | 已实现 |
+| 动态媒体解析 | 静态解析失败后由隐藏 WebView 捕获 |
+| 真机真实播放 | LibriVox MP3 已进入 Media3 READY 并持续播放 |
+| 历史续播 | 原子 UPSERT，章节与位置恢复已验证 |
+| 后台通知栏控制 | 未实现 |
 
-## 二、已完成功能（18 个 Kotlin 文件）
+## 播放闭环
 
-```
-app/src/main/java/com/tingshu/app/
-├── App.kt                          # Application
-├── core/
-│   ├── rule/RuleParser.kt          # ★书源规则引擎（CSS选择器+属性提取）
-│   ├── network/HttpClient.kt       # OkHttp 封装（字符集检测，已强制 HTTP/1.1）
-│   ├── source/WebSourceService.kt  # ★书源加载/搜索/详情抓取
-│   ├── source/AudioUrlResolver.kt  # ★音频地址解析（调试中）
-│   └── player/PlayerManager.kt     # Media3/ExoPlayer 封装
-├── data/
-│   ├── model/Models.kt             # WebSource/Book/Episode/BookDetail
-│   └── db/AppDatabase.kt           # Room（书架 ShelfBook / 历史 History）
-└── ui/
-    ├── MainActivity.kt
-    ├── navigation/TingshuApp.kt + NavState.kt   # 底部导航 + 跨页传书
-    ├── shelf/ShelfScreen.kt        # 书架（Room 持久化）
-    ├── search/SearchScreen.kt      # 搜索（多书源）
-    ├── detail/DetailScreen.kt      # 详情+目录+加入书架
-    ├── player/PlayerScreen.kt + PlayerViewModel.kt  # 播放器（全局共享）
-    ├── settings/SettingsScreen.kt  # 设置（书源地址可配）
-    └── theme/Theme.kt
-```
+1. `AudioUrlResolver` 先识别直链及播放器 HTML/iframe 中的媒体地址。
+2. 静态解析失败后，`WebViewMediaResolver` 执行动态页面并观察真实媒体请求。
+3. 只有 `HTMLMediaElement` 进入可播放状态后才接纳候选 URL，避免把伪地址交给 Media3。
+4. 捕获的 Referer、Cookie、User-Agent 和请求头随 URL 传给 `PlayerManager`。
+5. `PlayerViewModel` 取消过期解析任务，并用 generation 防止快速切集时旧结果覆盖新章节。
 
-## 三、当前调试中的问题：音频地址解析
+安全边界：仅允许 HTTP(S)；禁止 file/content/intent 等协议；不注入 Native JavaScript 接口；TLS 错误不放行；每次会话结束销毁 WebView。
 
-### 现状
-- 章节链接（麒麟）`https://m.70ts.com/tingshu/10715/29825.html` 是详情页，内含 player iframe
-- 解析链路：详情页 → 提取 `/player/xxx.html?token=` → 带 Referer 抓 player 页 → 正则提取 `url\d+` 变量拼接音频 URL
-- **音频 URL 示例**（player 页 JS 变量）：
-  ```
-  murl5912197679 = '.mp3';
-  url5912197679 = 'https://musicc.ysxs.site/c1d7e0773c886a465b340c18a78f6965_1786636800/玄幻奇幻/斗破苍穹/蜡笔小勇_莜儿/1';
-  ```
+## 历史与续播
 
-### 卡点
-- **电脑 python 复现每次都成功**拿到完整 `url` 变量（含 `https://musicc.ysxs.site/...`）
-- **App 内 OkHttp 请求 player 页时 `url` 变量为空**（`urlxxx = ''`），导致解析兜底返回原链接 → ExoPlayer Source error
-- 已尝试：强制 HTTP/1.1、重试 4 次、完整 UA → 仍未解决
-- 疑似服务器对 OkHttp 客户端（TLS 指纹/连接特征）返回不同内容
+- 播放中定时写入，暂停、切集和销毁时强制落盘。
+- DAO 通过 `updatedTime` 条件原子 UPSERT，旧并发写入不能覆盖更新进度。
+- 历史点击重新取得完整目录，按章节 URL 定位，再恢复保存位置。
+- 真机回归：`64% -> 12:51/19:39 -> 播放 8 秒 -> 67% -> 13:19/19:39`，位置单调增加。
 
-### 待试方案
-1. 在 HttpClient 里给 player 请求加完整浏览器 header（`Accept`、`Accept-Language`、`Accept-Encoding`、`Connection`）
-2. 用 HttpURLConnection 替代 OkHttp 试一次（验证是否 OkHttp 特征问题）
-3. 换用其他更直接的书源（听书吧/13听书网）验证播放链路
-4. 若麒麟实在不行，AudioUrlResolver 里对空 url 时用 `url` 变量为空但 murl 有值时，尝试从页面其他位置（`musicc.` 域）拼 URL
+## 书源现场状态
 
-### 麒麟反爬特征
-- iframe token 每次请求都变（时间戳）
-- player 页 url 变量内容不稳定（有时完整 URL，有时 `''+murl+''`）
-- 音频域 `musicc.ysxs.site`，URL 带时间戳签名 `_1786636800`（推测 6 小时有效）
+| 书源 | 已验证结果 |
+|---|---|
+| 公共版权书库 (LibriVox) | 分类、搜索、详情、128 章目录、HTTP 206 MP3、真机播放均成功 |
+| 70ts | 分类、书目、详情、分页目录和真实 MP3 地址解析可用；当前媒体 CDN 网络路径不可用 |
+| ting55 | 可解析 4105 集目录并捕获媒体 URL；浏览器报告媒体格式不支持，15 秒后明确失败 |
+| ting8 | 当前 Cloudflare 520/444 |
+| yuetingba | 页面可开，播放器应用根节点为空，未产生媒体请求 |
+| 起点 / 酷狗 | 分别受滑块验证和登录限制 |
 
-## 四、下一步待办（按优先级）
+“启用书源”不等于承诺站点持续可用；外部站点状态需要按真实搜索、详情、目录、媒体字节和真机播放逐层复测。
 
-1. **打通播放**：解决麒麟音频 URL 解析（见上），或换更直接书源 → 播放页能出声
-2. **目录分页**：麒麟目录 `id.playlist` 只抓到 1 集，实际有分页（`p2.html`），需支持 `ruleEpisodePagesList` 分页规则
-3. **播放页章节切换**：当前点播放全集，需支持在播放页点章节切换
-4. **通知栏播放控制**：Media3 Session 后台播放
-5. **历史记录恢复进度**：Room 已有表，播放时记录/恢复 position
+## UI 进度
 
-## 五、构建 & 安装命令
+- 已完成紧凑 45dp 三栏底栏、发现页书源胶囊与横向分类、旧版式书目列表。
+- 已完成详情页目录、分页选择、底部操作；长简介默认三行，可点击展开。
+- 已完成旧版 48dp 搜索顶栏、33dp 灰色搜索胶囊、封面结果行和最近搜索。
+- 已完成书源管理白色分组、细边框地址框、默认源与启停操作。
+- 不增加电台。
 
-```bash
-cd /Users/long/Documents/OpenCodeProjects/demo02/deliver/tingshu-new
-export ANDROID_HOME=$HOME/Library/Android/sdk
-export JAVA_HOME=/Library/Java/JavaVirtualMachines/jbr-17.0.14/Contents/Home
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+## 下一阶段
 
-## 六、设备实测操作步骤（Redmi，调试用）
-
-1. `adb shell am start -n com.tingshu.app/.ui.MainActivity`
-2. 切"发现"tab：`adb shell input tap 540 2219`
-3. 点输入框：`adb shell input tap 224 199`
-4. 切 ADBKeyBoard 输入法：`adb shell ime set com.android.adbkeyboard/.AdbIME`
-5. 输入中文：`adb shell am broadcast -a ADB_INPUT_TEXT --es msg '斗破苍穹'`
-6. 点搜索：`adb shell input tap 931 199`（等约 40s，多书源串行）
-7. 点结果卡（麒麟 @545,432）→ 详情页 → 点"开始播放"(@187,773)
-8. 看日志：`adb logcat -d | grep TingShu`
-
-## 七、相关逆向产物（参考）
-
-- `deliver/refrences/websource_full.json` — 15 个书源规则（原始）
-- `deliver/refrences/reverse_engineering_process.md` — 原 app 配置解密/书源链路分析
-- `deliver/build_work/` — 原 app smali 可打包工程（v3 已装 Redmi，去广告版）
-- `deliver/jadx-src-renamed/` — 原 app 反编译源码（含规则引擎原实现可参考）
+1. 增加 MediaSession 前台服务、通知栏与锁屏控制，验证熄屏和系统回收场景。
+2. 将 V2 书源协议落为运行时：明确 HTML/JSON 解析器、分页、变换与内置音频 resolver。
+3. 为动态解析增加 Android instrumentation 测试和可脱敏的诊断记录。
+4. 继续对旧版详情、搜索、书源管理做真机截图对比与细节收敛。

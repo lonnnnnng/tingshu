@@ -1,51 +1,78 @@
 package com.tingshu.app.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Source
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tingshu.app.core.source.WebSourceService
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavHostController
+import com.tingshu.app.ui.theme.TingshuSettingBackground
+import com.tingshu.app.ui.theme.TingshuTextDisabled
+import com.tingshu.app.ui.theme.TingshuTextPrimary
+
+/** @author long */
+@Composable
+fun SettingsScreen(navController: NavHostController) {
+    Column(Modifier.fillMaxSize().background(TingshuSettingBackground)) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(50.dp).background(Color.White).padding(start = 28.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text("设置", color = TingshuTextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.fillMaxWidth().height(15.dp))
+        Column(Modifier.padding(horizontal = 15.dp)) {
+            SettingsEntry(
+                title = "我的书源",
+                icon = Icons.Default.Source,
+                onClick = { navController.navigate("source-management") },
+            )
+            SettingsEntry(
+                title = "听书设置",
+                icon = Icons.AutoMirrored.Filled.MenuBook,
+                onClick = { navController.navigate("listening-settings") },
+            )
+        }
+    }
+}
 
 @Composable
-fun SettingsScreen() {
-    val service = remember { WebSourceService() }
-    var configUrl by remember { mutableStateOf(service.configUrl) }
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+private fun SettingsEntry(title: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(55.dp).background(Color.White).clickable(onClick = onClick)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("设置", style = MaterialTheme.typography.headlineSmall)
-        Text("书源配置地址", style = MaterialTheme.typography.titleSmall)
-        OutlinedTextField(
-            value = configUrl,
-            onValueChange = {
-                configUrl = it
-                service.configUrl = it
-            },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
+        Icon(icon, contentDescription = null, tint = Color(0xFF909090), modifier = Modifier.height(20.dp))
         Text(
-            "书源配置通过 HTTP 获取，格式兼容原版 book.json。修改后重启生效。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            title,
+            color = TingshuTextPrimary,
+            fontSize = 15.sp,
+            modifier = Modifier.weight(1f).padding(start = 15.dp),
         )
-        Text(
-            "本应用为逆向学习重建版，仅供学习使用。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = TingshuTextDisabled,
+            modifier = Modifier.height(13.dp),
         )
     }
 }
