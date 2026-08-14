@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,12 +72,13 @@ fun DiscoveryScreen(navController: NavHostController) {
     val repository = remember { App.instance.sourceRepository }
     val defaultCode by repository.defaultSourceCode.collectAsState()
     val scope = rememberCoroutineScope()
-    var source by remember { mutableStateOf<SourceDefinition?>(null) }
-    var categories by remember { mutableStateOf<List<BookCategory>>(emptyList()) }
-    var selectedCategory by remember { mutableIntStateOf(0) }
+    val cached = NavState.discoverySnapshot?.takeIf { defaultCode.isBlank() || it.source.id == defaultCode }
+    var source by remember(defaultCode) { mutableStateOf(cached?.source) }
+    var categories by remember(defaultCode) { mutableStateOf(cached?.categories.orEmpty()) }
+    var selectedCategory by remember(defaultCode) { mutableIntStateOf(cached?.selectedCategory ?: 0) }
     var categoryPanelVisible by remember { mutableStateOf(false) }
-    var books by remember { mutableStateOf<List<Book>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var books by remember(defaultCode) { mutableStateOf(cached?.books.orEmpty()) }
+    var loading by remember(defaultCode) { mutableStateOf(cached == null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun loadDiscovery() {
@@ -92,6 +94,7 @@ fun DiscoveryScreen(navController: NavHostController) {
                 books = currentCategories.getOrNull(selectedCategory)?.let {
                     repository.fetchCategory(currentSource, it)
                 }.orEmpty()
+                NavState.saveDiscovery(currentSource, currentCategories, selectedCategory, books)
             } catch (exception: Exception) {
                 error = exception.message ?: "获取站源失败"
             } finally {
@@ -100,7 +103,10 @@ fun DiscoveryScreen(navController: NavHostController) {
         }
     }
 
-    LaunchedEffect(defaultCode) { loadDiscovery() }
+    LaunchedEffect(defaultCode) {
+        // long：已有会话快照时直接恢复列表，避免从详情页返回后再次出现整页网络 Loading。
+        if (cached == null) loadDiscovery()
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         DiscoveryTopBar(
@@ -122,6 +128,7 @@ fun DiscoveryScreen(navController: NavHostController) {
                     scope.launch {
                         try {
                             books = repository.fetchCategory(currentSource, categories[index])
+                            NavState.saveDiscovery(currentSource, categories, index, books)
                             error = null
                         } catch (exception: Exception) {
                             error = exception.message ?: "分类加载失败"
@@ -134,16 +141,24 @@ fun DiscoveryScreen(navController: NavHostController) {
             ThinDivider()
         }
         when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            loading && books.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TingshuOrange)
             }
             error != null -> DiscoveryError(message = error.orEmpty(), onRetry = ::loadDiscovery)
-            else -> LazyColumn(Modifier.fillMaxSize()) {
-                items(books, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
-                    DiscoveryBookRow(book) {
-                        NavState.selectBook(book)
-                        navController.navigate("detail")
+            else -> Box(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(books, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
+                        DiscoveryBookRow(book) {
+                            NavState.selectBook(book)
+                            navController.navigate("detail")
+                        }
                     }
+                }
+                if (loading) {
+                    LinearProgressIndicator(
+                        color = TingshuOrange,
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                    )
                 }
             }
         }

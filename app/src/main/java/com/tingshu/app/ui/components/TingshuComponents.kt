@@ -27,7 +27,6 @@ import com.tingshu.app.ui.theme.TingshuText
 fun TingshuBottomBarItem(
     label: String,
     icon: Painter,
-    selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -41,7 +40,8 @@ fun TingshuBottomBarItem(
         Icon(
             painter = icon,
             contentDescription = label,
-            tint = if (selected) TingshuOrange else TingshuText,
+            // long：旧版选中图标同时包含深灰底和白色前景，统一 tint 会破坏原始双色造型。
+            tint = Color.Unspecified,
             modifier = Modifier.height(22.dp),
         )
         Text(

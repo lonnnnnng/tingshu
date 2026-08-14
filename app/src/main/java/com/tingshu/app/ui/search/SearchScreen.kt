@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,8 +65,9 @@ fun SearchScreen(navController: NavHostController) {
     val context = LocalContext.current
     val repository = remember { App.instance.sourceRepository }
     val scope = rememberCoroutineScope()
-    var keyword by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Book>>(emptyList()) }
+    val cached = NavState.searchSnapshot
+    var keyword by remember { mutableStateOf(cached?.keyword.orEmpty()) }
+    var results by remember { mutableStateOf(cached?.results.orEmpty()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var recentKeywords by remember { mutableStateOf(loadRecentKeywords(context)) }
@@ -78,6 +80,7 @@ fun SearchScreen(navController: NavHostController) {
         scope.launch {
             try {
                 results = repository.searchAll(normalized)
+                NavState.saveSearch(normalized, results)
                 // 搜索成功发起后即记录关键词，让用户即使遇到临时源故障也能快速重试。
                 recentKeywords = saveRecentKeyword(context, normalized, recentKeywords)
             } catch (exception: Exception) {
@@ -112,6 +115,7 @@ fun SearchScreen(navController: NavHostController) {
                             keyword = it
                             if (it.isBlank()) {
                                 results = emptyList()
+                                NavState.saveSearch("", emptyList())
                                 error = null
                             }
                         },
@@ -134,11 +138,8 @@ fun SearchScreen(navController: NavHostController) {
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(TingshuDivider))
 
         when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                CircularProgressIndicator(
-                    color = TingshuOrange,
-                    modifier = Modifier.padding(top = 40.dp).size(28.dp),
-                )
+            loading && results.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                CircularProgressIndicator(color = TingshuOrange, modifier = Modifier.padding(top = 40.dp).size(28.dp))
             }
             error != null -> Text(
                 error.orEmpty(),
@@ -146,13 +147,19 @@ fun SearchScreen(navController: NavHostController) {
                 fontSize = 14.sp,
                 modifier = Modifier.padding(20.dp),
             )
-            results.isNotEmpty() -> LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
-                items(results, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
-                    SearchResultRow(book) {
-                        NavState.selectBook(book)
-                        navController.navigate("detail")
+            results.isNotEmpty() -> Box(Modifier.fillMaxSize()) {
+                LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
+                    items(results, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
+                        SearchResultRow(book) {
+                            NavState.selectBook(book)
+                            navController.navigate("detail")
+                        }
                     }
                 }
+                if (loading) LinearProgressIndicator(
+                    color = TingshuOrange,
+                    modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                )
             }
             keyword.isNotBlank() -> Text("无结果", color = TingshuTextSecondary, modifier = Modifier.padding(20.dp))
             else -> RecentSearches(

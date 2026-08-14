@@ -12,13 +12,15 @@
         android:name=".App"
         android:allowBackup="true"
         android:usesCleartextTraffic="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@drawable/ic_launcher_legacy"
+        android:roundIcon="@drawable/ic_launcher_legacy"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Tingshu">
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Tingshu">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

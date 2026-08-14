@@ -3,6 +3,7 @@ package com.tingshu.app.ui
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -17,6 +18,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // long：播放页背景需要延伸到系统栏，普通页面再由 Compose insets 保证操作区域不被遮挡。
+        enableEdgeToEdge()
         setContent {
             TingshuTheme {
                 Surface(color = MaterialTheme.colorScheme.background) {

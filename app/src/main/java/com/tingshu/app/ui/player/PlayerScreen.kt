@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -82,8 +84,11 @@ fun PlayerScreen(navController: NavHostController, vm: PlayerViewModel) {
             )
         }
         Box(Modifier.fillMaxSize().background(Color(0x5C3F250D)))
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().height(58.dp).statusBarsPadding(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 IconButton(onClick = navController::popBackStack, modifier = Modifier.size(52.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
                 }

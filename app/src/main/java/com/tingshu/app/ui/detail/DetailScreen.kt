@@ -63,13 +63,16 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
     val scope = rememberCoroutineScope()
     val book = NavState.selectedBook
     val repository = remember { App.instance.sourceRepository }
-    var detail by remember { mutableStateOf<BookDetail?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    val cached = book?.detailUrl?.let(NavState::detailSnapshot)
+    var detail by remember(book?.detailUrl) { mutableStateOf(cached?.detail) }
+    var loading by remember(book?.detailUrl) { mutableStateOf(cached == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var onShelf by remember { mutableStateOf(false) }
     var loadingMoreEpisodes by remember { mutableStateOf(false) }
-    var selectedEpisodePage by remember { mutableStateOf(0) }
-    val episodePageCache = remember(book?.detailUrl) { mutableMapOf<Int, List<com.tingshu.app.data.model.Episode>>() }
+    var selectedEpisodePage by remember(book?.detailUrl) { mutableStateOf(cached?.selectedPage ?: 0) }
+    val episodePageCache = remember(book?.detailUrl) {
+        cached?.episodePages?.toMutableMap() ?: mutableMapOf()
+    }
 
     Column(Modifier.fillMaxSize().background(Color.White)) {
         DetailTopBar(
@@ -101,6 +104,7 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
                                     ?: repository.fetchEpisodePage(current, page).also { episodePageCache[page] = it }
                                 detail = current.copy(episodes = pageEpisodes)
                                 selectedEpisodePage = page
+                                NavState.saveDetail(current.detailUrl, detail!!, page, episodePageCache)
                                 error = null
                             } catch (exception: Exception) {
                                 error = exception.message ?: "目录分页加载失败"
@@ -173,11 +177,17 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
             loading = false
             return@LaunchedEffect
         }
+        if (cached != null) {
+            onShelf = AppDatabase.get().shelfDao().isOnShelf(book.detailUrl) > 0
+            loading = false
+            return@LaunchedEffect
+        }
         try {
             val initialDetail = repository.fetchDetail(book)
             detail = initialDetail
             episodePageCache[0] = initialDetail.episodes
             selectedEpisodePage = 0
+            NavState.saveDetail(book.detailUrl, initialDetail, 0, episodePageCache)
             onShelf = AppDatabase.get().shelfDao().isOnShelf(book.detailUrl) > 0
             loading = false
         } catch (exception: Exception) {
