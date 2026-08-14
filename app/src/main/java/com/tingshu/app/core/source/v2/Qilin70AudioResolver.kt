@@ -7,6 +7,7 @@ import com.tingshu.app.data.source.RequestSpec
 import com.tingshu.app.data.source.SourceDefinition
 import java.net.URI
 import java.net.URLEncoder
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * 70ts 的站点特化边界只覆盖章节 iframe 和 jPlayer 表达式；搜索、详情和目录仍由 JSON 驱动。
@@ -68,6 +69,20 @@ class Qilin70AudioResolver(private val transport: HttpTransport) {
             return directPatterns.firstNotNullOfOrNull { pattern ->
                 pattern.find(normalized)?.groupValues?.getOrNull(1)?.takeIf { it.startsWith("http") }
             }?.let(::unescape)
+        }
+
+        /**
+         * 70ts 部分书籍仍返回蜻蜓 FM 已失效的 redirect 鉴权地址，这类地址会稳定返回 HTTP 400。
+         * 这里只屏蔽明确失效的 redirect 路径，保留 vohwod-sign.qtfm.cn 等仍可播放的签名直链。
+         *
+         * @author long
+         */
+        internal fun isUnsupportedQingtingRedirect(url: String): Boolean {
+            // 蜻蜓 redirect 的节目路径含未转义竖线，java.net.URI 会拒绝解析，需交给播放器同源的 OkHttp URL 解析器。
+            val uri = url.toHttpUrlOrNull() ?: return false
+            if (!uri.host.equals("audio.qtfm.cn", ignoreCase = true)) return false
+            val path = uri.encodedPath.trimEnd('/')
+            return path == "/audiostream/redirect" || path.startsWith("/audiostream/redirect/")
         }
 
         private fun unescape(value: String): String = value.replace("&amp;", "&")

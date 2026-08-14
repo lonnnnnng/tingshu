@@ -28,8 +28,15 @@ object NavState {
         detailUrl = book.detailUrl
     }
 
-    fun saveDiscovery(source: SourceDefinition, categories: List<BookCategory>, selectedCategory: Int, books: List<Book>) {
-        discoverySnapshot = DiscoverySnapshot(source, categories, selectedCategory, books)
+    fun saveDiscovery(
+        source: SourceDefinition,
+        categories: List<BookCategory>,
+        selectedCategory: Int,
+        books: List<Book>,
+        loadedPage: Int,
+        canLoadMore: Boolean,
+    ) {
+        discoverySnapshot = DiscoverySnapshot(source, categories, selectedCategory, books, loadedPage, canLoadMore)
     }
 
     fun saveSearch(keyword: String, results: List<Book>) {
@@ -48,6 +55,8 @@ data class DiscoverySnapshot(
     val categories: List<BookCategory>,
     val selectedCategory: Int,
     val books: List<Book>,
+    val loadedPage: Int,
+    val canLoadMore: Boolean,
 )
 
 data class SearchSnapshot(val keyword: String, val results: List<Book>)

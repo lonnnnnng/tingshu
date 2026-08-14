@@ -1,19 +1,28 @@
 package com.tingshu.app.core.source
 
 import android.content.Context
+import com.tingshu.app.core.network.OkHttpTransport
 import com.tingshu.app.core.source.v2.SourceCatalogLoader
 import com.tingshu.app.core.source.v2.SourceEngine
+import com.tingshu.app.core.source.v2.Qilin70AudioResolver
 import com.tingshu.app.data.model.Book
 import com.tingshu.app.data.model.BookCategory
 import com.tingshu.app.data.model.BookDetail
 import com.tingshu.app.data.source.SourceDefinition
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -24,7 +33,12 @@ import kotlinx.coroutines.withContext
  */
 class SourceRepository(private val context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val availabilityPreferences = context.getSharedPreferences(AVAILABILITY_PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val engine = SourceEngine()
+    private val qilin70AudioResolver = Qilin70AudioResolver(OkHttpTransport())
+    private val availabilityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val availabilitySemaphore = Semaphore(MAX_AVAILABILITY_PROBES)
+    private val availabilityChecks = ConcurrentHashMap.newKeySet<String>()
 
     private val _sources = MutableStateFlow<List<SourceDefinition>>(emptyList())
     val sources: StateFlow<List<SourceDefinition>> = _sources.asStateFlow()
@@ -41,6 +55,9 @@ class SourceRepository(private val context: Context) {
         preferences.getString(KEY_DEFAULT_SOURCE_CODE, "").orEmpty()
     )
     val defaultSourceCode: StateFlow<String> = _defaultSourceCode.asStateFlow()
+
+    private val _unsupportedBookUrls = MutableStateFlow(loadCachedUnsupportedBookUrls())
+    val unsupportedBookUrls: StateFlow<Set<String>> = _unsupportedBookUrls.asStateFlow()
 
     suspend fun loadSources(force: Boolean = false): List<SourceDefinition> {
         if (!force && _sources.value.isNotEmpty()) return _sources.value
@@ -60,7 +77,7 @@ class SourceRepository(private val context: Context) {
     }
 
     suspend fun searchAll(keyword: String): List<Book> = supervisorScope {
-        loadSources()
+        val books = loadSources()
             .filter { it.id in _enabledSourceCodes.value }
             .map { source ->
                 async {
@@ -71,6 +88,8 @@ class SourceRepository(private val context: Context) {
             }
             .awaitAll()
             .flatten()
+        scheduleAvailabilityChecks(books)
+        filterKnownUnsupported(books)
     }
 
     fun setSourceEnabled(id: String, enabled: Boolean) {
@@ -125,7 +144,10 @@ class SourceRepository(private val context: Context) {
     fun getCategories(source: SourceDefinition): List<BookCategory> = engine.categories(source)
 
     suspend fun fetchCategory(source: SourceDefinition, category: BookCategory, page: Int = 1): List<Book> {
-        return engine.category(source, category, page)
+        val books = engine.category(source, category, page)
+        scheduleAvailabilityChecks(books)
+        // 发现页需要知道站点是否真的返回了数据，过滤统一由 unsupportedBookUrls 驱动，才能在整页失效时继续补下一页。
+        return books
     }
 
     suspend fun findSource(id: String, name: String): SourceDefinition? {
@@ -153,11 +175,122 @@ class SourceRepository(private val context: Context) {
         preferences.edit().putString(KEY_DEFAULT_SOURCE_CODE, defaultId).apply()
     }
 
+    private fun filterKnownUnsupported(books: List<Book>): List<Book> {
+        val unsupported = _unsupportedBookUrls.value
+        return books.filterNot { it.detailUrl in unsupported }
+    }
+
+    private fun scheduleAvailabilityChecks(books: List<Book>) {
+        books.asSequence()
+            .filter { book ->
+                val source = book.source
+                source != null && source.matchesSourceId(QILIN70_SOURCE_ID) && book.detailUrl.isNotBlank()
+            }
+            .forEach { book ->
+                when (readCachedAvailability(book.detailUrl)) {
+                    BookPlaybackAvailability.UNSUPPORTED -> markUnsupported(book.detailUrl)
+                    BookPlaybackAvailability.PLAYABLE -> _unsupportedBookUrls.update { it - book.detailUrl }
+                    null -> scheduleAvailabilityCheck(book)
+                }
+            }
+    }
+
+    private fun scheduleAvailabilityCheck(book: Book) {
+        if (!availabilityChecks.add(book.detailUrl)) return
+        availabilityScope.launch {
+            try {
+                availabilitySemaphore.withPermit {
+                    val availability = probeBookAvailability(book)
+                    if (availability != null) cacheAvailability(book.detailUrl, availability)
+                }
+            } finally {
+                availabilityChecks.remove(book.detailUrl)
+            }
+        }
+    }
+
+    private suspend fun probeBookAvailability(book: Book): BookPlaybackAvailability? {
+        val source = book.source ?: return null
+        return runCatching {
+            // 列表 HTML 不含媒体提供方，只探测首章即可识别整本书使用的失效播放线路。
+            val firstEpisode = engine.detail(book, source).episodes.firstOrNull() ?: return null
+            val audio = qilin70AudioResolver.resolve(firstEpisode.link, source)
+            if (Qilin70AudioResolver.isUnsupportedQingtingRedirect(audio.url)) {
+                BookPlaybackAvailability.UNSUPPORTED
+            } else {
+                BookPlaybackAvailability.PLAYABLE
+            }
+        }.onFailure {
+            android.util.Log.w("TingShu", "availability probe failed book=${book.detailUrl}: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun cacheAvailability(url: String, availability: BookPlaybackAvailability) {
+        availabilityPreferences.edit()
+            .putString(url, encodeAvailabilityCacheValue(availability, System.currentTimeMillis()))
+            .apply()
+        if (availability == BookPlaybackAvailability.UNSUPPORTED) {
+            markUnsupported(url)
+        } else {
+            _unsupportedBookUrls.update { it - url }
+        }
+    }
+
+    private fun markUnsupported(url: String) {
+        _unsupportedBookUrls.update { it + url }
+    }
+
+    private fun readCachedAvailability(url: String): BookPlaybackAvailability? {
+        val value = availabilityPreferences.getString(url, null) ?: return null
+        return decodeAvailabilityCacheValue(value, System.currentTimeMillis(), AVAILABILITY_CACHE_TTL_MS)
+            ?: run {
+                availabilityPreferences.edit().remove(url).apply()
+                _unsupportedBookUrls.update { it - url }
+                null
+            }
+    }
+
+    private fun loadCachedUnsupportedBookUrls(): Set<String> {
+        val now = System.currentTimeMillis()
+        val expired = mutableListOf<String>()
+        val unsupported = availabilityPreferences.all.mapNotNull { (url, value) ->
+            val availability = decodeAvailabilityCacheValue(value as? String, now, AVAILABILITY_CACHE_TTL_MS)
+            if (availability == null) expired += url
+            url.takeIf { availability == BookPlaybackAvailability.UNSUPPORTED }
+        }.toSet()
+        if (expired.isNotEmpty()) availabilityPreferences.edit().apply {
+            expired.forEach(::remove)
+        }.apply()
+        return unsupported
+    }
+
     private companion object {
         const val PREFERENCES_NAME = "source_preferences"
+        // v2 使用可解析含竖线的蜻蜓 URL，隔离旧版本曾写入的错误 PLAYABLE 判定。
+        const val AVAILABILITY_PREFERENCES_NAME = "book_playback_availability_v2"
         const val KEY_ENABLED_SOURCE_CODES = "enabled_source_codes"
         const val KEY_DEFAULT_SOURCE_CODE = "default_source_code"
+        const val QILIN70_SOURCE_ID = "qilin70"
+        const val MAX_AVAILABILITY_PROBES = 4
+        const val AVAILABILITY_CACHE_TTL_MS = 24 * 60 * 60 * 1_000L
     }
+}
+
+internal enum class BookPlaybackAvailability { PLAYABLE, UNSUPPORTED }
+
+internal fun encodeAvailabilityCacheValue(availability: BookPlaybackAvailability, checkedAtEpochMs: Long): String =
+    "${availability.name}|$checkedAtEpochMs"
+
+internal fun decodeAvailabilityCacheValue(
+    value: String?,
+    nowEpochMs: Long,
+    ttlMs: Long,
+): BookPlaybackAvailability? {
+    val parts = value?.split('|', limit = 2) ?: return null
+    val availability = parts.getOrNull(0)?.let { runCatching { BookPlaybackAvailability.valueOf(it) }.getOrNull() }
+        ?: return null
+    val checkedAt = parts.getOrNull(1)?.toLongOrNull() ?: return null
+    return availability.takeIf { nowEpochMs >= checkedAt && nowEpochMs - checkedAt <= ttlMs }
 }
 
 enum class SourceCatalogOrigin { REMOTE, SNAPSHOT, LOCAL }

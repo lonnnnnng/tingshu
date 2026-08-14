@@ -61,6 +61,7 @@ import com.tingshu.app.ui.theme.TingshuTextDisabled
 import com.tingshu.app.ui.theme.TingshuTextPrimary
 import com.tingshu.app.ui.theme.TingshuTextSecondary
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 /**
  * 发现页沿用旧 App 的紧凑书目布局；分类内容以当前站点实际分类页为准。
@@ -71,6 +72,7 @@ import kotlinx.coroutines.launch
 fun DiscoveryScreen(navController: NavHostController) {
     val repository = remember { App.instance.sourceRepository }
     val defaultCode by repository.defaultSourceCode.collectAsState()
+    val unsupportedBookUrls by repository.unsupportedBookUrls.collectAsState()
     val scope = rememberCoroutineScope()
     val cached = NavState.discoverySnapshot?.takeIf { defaultCode.isBlank() || it.source.id == defaultCode }
     var source by remember(defaultCode) { mutableStateOf(cached?.source) }
@@ -78,8 +80,13 @@ fun DiscoveryScreen(navController: NavHostController) {
     var selectedCategory by remember(defaultCode) { mutableIntStateOf(cached?.selectedCategory ?: 0) }
     var categoryPanelVisible by remember { mutableStateOf(false) }
     var books by remember(defaultCode) { mutableStateOf(cached?.books.orEmpty()) }
+    var loadedPage by remember(defaultCode) { mutableIntStateOf(cached?.loadedPage ?: 0) }
+    var canLoadMore by remember(defaultCode) { mutableStateOf(cached?.canLoadMore ?: false) }
     var loading by remember(defaultCode) { mutableStateOf(cached == null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val visibleBooks = remember(books, unsupportedBookUrls) {
+        books.filterNot { it.detailUrl in unsupportedBookUrls }
+    }
 
     fun loadDiscovery() {
         loading = true
@@ -91,10 +98,20 @@ fun DiscoveryScreen(navController: NavHostController) {
                 source = currentSource
                 categories = currentCategories
                 selectedCategory = selectedCategory.coerceIn(0, (currentCategories.size - 1).coerceAtLeast(0))
-                books = currentCategories.getOrNull(selectedCategory)?.let {
+                val currentCategory = currentCategories.getOrNull(selectedCategory)
+                books = currentCategory?.let {
                     repository.fetchCategory(currentSource, it)
                 }.orEmpty()
-                NavState.saveDiscovery(currentSource, currentCategories, selectedCategory, books)
+                loadedPage = if (currentCategory == null) 0 else 1
+                canLoadMore = currentCategory?.pageUrlTemplate?.isNotBlank() == true
+                NavState.saveDiscovery(
+                    currentSource,
+                    currentCategories,
+                    selectedCategory,
+                    books,
+                    loadedPage,
+                    canLoadMore,
+                )
             } catch (exception: Exception) {
                 error = exception.message ?: "获取站源失败"
             } finally {
@@ -106,6 +123,44 @@ fun DiscoveryScreen(navController: NavHostController) {
     LaunchedEffect(defaultCode) {
         // long：已有会话快照时直接恢复列表，避免从详情页返回后再次出现整页网络 Loading。
         if (cached == null) loadDiscovery()
+    }
+
+    LaunchedEffect(source?.id, selectedCategory, visibleBooks.size, canLoadMore, loadedPage) {
+        if (loading || !canLoadMore || visibleBooks.size >= DISCOVERY_TARGET_BOOKS) return@LaunchedEffect
+        val currentSource = source ?: return@LaunchedEffect
+        val currentCategory = categories.getOrNull(selectedCategory) ?: return@LaunchedEffect
+        if (loadedPage >= MAX_DISCOVERY_PAGES || currentCategory.pageUrlTemplate.isBlank()) {
+            canLoadMore = false
+            return@LaunchedEffect
+        }
+
+        val nextPage = loadedPage + 1
+        loading = true
+        try {
+            val nextBooks = repository.fetchCategory(currentSource, currentCategory, nextPage)
+            val mergedBooks = (books + nextBooks).distinctBy { it.detailUrl }
+            // 站点返回空页或重复页时立即停止，避免无效分页请求形成循环。
+            canLoadMore = nextBooks.isNotEmpty() && mergedBooks.size > books.size && nextPage < MAX_DISCOVERY_PAGES
+            books = mergedBooks
+            loadedPage = nextPage
+            NavState.saveDiscovery(
+                currentSource,
+                categories,
+                selectedCategory,
+                books,
+                loadedPage,
+                canLoadMore,
+            )
+            error = null
+        } catch (exception: CancellationException) {
+            // 页面切换或探测结果更新会取消旧补页任务，取消属于正常生命周期，不应显示成加载失败。
+            throw exception
+        } catch (exception: Exception) {
+            canLoadMore = false
+            if (visibleBooks.isEmpty()) error = exception.message ?: "分类补充加载失败"
+        } finally {
+            loading = false
+        }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -124,11 +179,22 @@ fun DiscoveryScreen(navController: NavHostController) {
                     selectedCategory = index
                     categoryPanelVisible = false
                     val currentSource = source ?: return@CategorySelector
+                    loadedPage = 0
+                    canLoadMore = false
                     loading = true
                     scope.launch {
                         try {
                             books = repository.fetchCategory(currentSource, categories[index])
-                            NavState.saveDiscovery(currentSource, categories, index, books)
+                            loadedPage = 1
+                            canLoadMore = categories[index].pageUrlTemplate.isNotBlank()
+                            NavState.saveDiscovery(
+                                currentSource,
+                                categories,
+                                index,
+                                books,
+                                loadedPage,
+                                canLoadMore,
+                            )
                             error = null
                         } catch (exception: Exception) {
                             error = exception.message ?: "分类加载失败"
@@ -141,13 +207,16 @@ fun DiscoveryScreen(navController: NavHostController) {
             ThinDivider()
         }
         when {
-            loading && books.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            loading && visibleBooks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TingshuOrange)
             }
             error != null -> DiscoveryError(message = error.orEmpty(), onRetry = ::loadDiscovery)
+            visibleBooks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无可播放内容", color = TingshuTextSecondary, fontSize = 14.sp)
+            }
             else -> Box(Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(books, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
+                    items(visibleBooks, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
                         DiscoveryBookRow(book) {
                             NavState.selectBook(book)
                             navController.navigate("detail")
@@ -164,6 +233,9 @@ fun DiscoveryScreen(navController: NavHostController) {
         }
     }
 }
+
+private const val DISCOVERY_TARGET_BOOKS = 6
+private const val MAX_DISCOVERY_PAGES = 5
 
 @Composable
 private fun DiscoveryTopBar(source: SourceDefinition?, onSourceClick: () -> Unit, onSearch: () -> Unit) {

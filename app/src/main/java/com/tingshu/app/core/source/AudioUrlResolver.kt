@@ -26,7 +26,7 @@ object AudioUrlResolver {
         val failures = mutableListOf<String>()
         for (strategy in definition.audio.strategies) {
             try {
-                return@withContext when (strategy.type) {
+                val resolved = when (strategy.type) {
                     AudioStrategyType.DIRECT_MEDIA -> resolveDirect(episodeLink, definition)
                     AudioStrategyType.HTML_MEDIA_TAG -> resolveMediaTag(episodeLink, definition)
                     AudioStrategyType.BUILT_IN -> when (strategy.resolverId) {
@@ -36,7 +36,14 @@ object AudioUrlResolver {
                     AudioStrategyType.WEBVIEW_MEDIA_CAPTURE ->
                         WebViewMediaResolver.resolve(episodeLink, definition, strategy.timeoutMs)
                 }
+                // 失效 redirect 不应继续交给 Media3，否则用户只能看到缺少业务含义的 HTTP 400。
+                if (Qilin70AudioResolver.isUnsupportedQingtingRedirect(resolved.url)) {
+                    throw UnsupportedAudioLineException("该书音频线路已失效，请选择其他书籍")
+                }
+                return@withContext resolved
             } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: UnsupportedAudioLineException) {
                 throw exception
             } catch (exception: Exception) {
                 failures += "${strategy.type}: ${exception.message.orEmpty()}"
@@ -72,3 +79,5 @@ object AudioUrlResolver {
 }
 
 class AudioResolutionException(message: String) : Exception(message)
+
+class UnsupportedAudioLineException(message: String) : Exception(message)

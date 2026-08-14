@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,7 @@ import kotlinx.coroutines.launch
 fun SearchScreen(navController: NavHostController) {
     val context = LocalContext.current
     val repository = remember { App.instance.sourceRepository }
+    val unsupportedBookUrls by repository.unsupportedBookUrls.collectAsState()
     val scope = rememberCoroutineScope()
     val cached = NavState.searchSnapshot
     var keyword by remember { mutableStateOf(cached?.keyword.orEmpty()) }
@@ -71,6 +73,9 @@ fun SearchScreen(navController: NavHostController) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var recentKeywords by remember { mutableStateOf(loadRecentKeywords(context)) }
+    val visibleResults = remember(results, unsupportedBookUrls) {
+        results.filterNot { it.detailUrl in unsupportedBookUrls }
+    }
 
     fun search(requestedKeyword: String = keyword) {
         val normalized = requestedKeyword.trim()
@@ -138,7 +143,7 @@ fun SearchScreen(navController: NavHostController) {
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(TingshuDivider))
 
         when {
-            loading && results.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            loading && visibleResults.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 CircularProgressIndicator(color = TingshuOrange, modifier = Modifier.padding(top = 40.dp).size(28.dp))
             }
             error != null -> Text(
@@ -147,9 +152,9 @@ fun SearchScreen(navController: NavHostController) {
                 fontSize = 14.sp,
                 modifier = Modifier.padding(20.dp),
             )
-            results.isNotEmpty() -> Box(Modifier.fillMaxSize()) {
+            visibleResults.isNotEmpty() -> Box(Modifier.fillMaxSize()) {
                 LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
-                    items(results, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
+                    items(visibleResults, key = { "${it.sourceCode}:${it.detailUrl}" }) { book ->
                         SearchResultRow(book) {
                             NavState.selectBook(book)
                             navController.navigate("detail")

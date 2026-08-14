@@ -2,6 +2,7 @@ package com.tingshu.app.core.source
 
 import com.tingshu.app.core.source.v2.SourceCatalogLoader
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** @author long */
@@ -25,6 +26,18 @@ class SourceRepositoryTest {
         }
 
         assertEquals(SourceCatalogOrigin.SNAPSHOT, selection.origin)
+    }
+
+    @Test
+    fun keepsAvailabilityCacheOnlyWithinTtl() {
+        val value = encodeAvailabilityCacheValue(BookPlaybackAvailability.UNSUPPORTED, checkedAtEpochMs = 1_000L)
+
+        assertEquals(
+            BookPlaybackAvailability.UNSUPPORTED,
+            decodeAvailabilityCacheValue(value, nowEpochMs = 1_500L, ttlMs = 1_000L),
+        )
+        assertNull(decodeAvailabilityCacheValue(value, nowEpochMs = 2_001L, ttlMs = 1_000L))
+        assertNull(decodeAvailabilityCacheValue("broken", nowEpochMs = 1_500L, ttlMs = 1_000L))
     }
 
     private fun fixture(path: String): String =

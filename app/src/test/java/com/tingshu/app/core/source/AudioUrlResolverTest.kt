@@ -2,6 +2,8 @@ package com.tingshu.app.core.source
 
 import com.tingshu.app.core.source.v2.Qilin70AudioResolver
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** @author long */
@@ -72,5 +74,25 @@ class AudioUrlResolverTest {
             "https://audio.example/凡人修仙传/0001.mp3",
             Qilin70AudioResolver.parseEmbeddedMediaUrl(html),
         )
+    }
+
+    @Test
+    fun `rejects only invalid qingting redirect urls`() {
+        assertTrue(
+            Qilin70AudioResolver.isUnsupportedQingtingRedirect(
+                "https://audio.qtfm.cn/audiostream/redirect/530334/33321044|e|162?access_token=expired",
+            ),
+        )
+        assertTrue(
+            Qilin70AudioResolver.isUnsupportedQingtingRedirect(
+                "https://audio.qtfm.cn/audiostream/redirect?channel_id=530334",
+            ),
+        )
+        assertFalse(
+            Qilin70AudioResolver.isUnsupportedQingtingRedirect(
+                "https://vohwod-sign.qtfm.cn/m4a/audio_24.m4a?auth_key=valid",
+            ),
+        )
+        assertFalse(Qilin70AudioResolver.isUnsupportedQingtingRedirect("https://audio.example.com/book.mp3"))
     }
 }
