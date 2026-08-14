@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.tingshu.app.App
+import com.tingshu.app.core.source.SourceCatalogOrigin
 import com.tingshu.app.data.source.SourceDefinition
 import com.tingshu.app.ui.components.ThinDivider
 import com.tingshu.app.ui.theme.TingshuDivider
@@ -51,7 +52,7 @@ import com.tingshu.app.ui.theme.TingshuTextSecondary
 import kotlinx.coroutines.launch
 
 /**
- * 管理本地 V2 书源；协议稳定并完成真机闭环前不允许远程配置改变运行时行为。
+ * 管理在线 V2 书源；刷新失败时继续使用最近成功快照或 APK 内置配置。
  *
  * @author long
  */
@@ -61,6 +62,7 @@ fun SourceManagementScreen(navController: NavHostController) {
     val sources by repository.sources.collectAsState()
     val enabledCodes by repository.enabledSourceCodes.collectAsState()
     val defaultCode by repository.defaultSourceCode.collectAsState()
+    val catalogOrigin by repository.catalogOrigin.collectAsState()
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -98,9 +100,9 @@ fun SourceManagementScreen(navController: NavHostController) {
         }
         ThinDivider()
         Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Text("本地书源 V2", color = TingshuTextPrimary, fontSize = 15.sp)
+            Text("在线书源 V2", color = TingshuTextPrimary, fontSize = 15.sp)
             Text(
-                "当前仅加载已校验的麒麟听书网；启用的书源参与搜索，点选左侧设为默认源。",
+                "当前来源：${catalogOrigin.label}。启用的书源参与搜索，点选左侧设为默认源。",
                 color = TingshuTextSecondary,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 10.dp),
@@ -130,6 +132,13 @@ fun SourceManagementScreen(navController: NavHostController) {
         }
     }
 }
+
+private val SourceCatalogOrigin.label: String
+    get() = when (this) {
+        SourceCatalogOrigin.REMOTE -> "GitHub 在线配置"
+        SourceCatalogOrigin.SNAPSHOT -> "最近成功快照"
+        SourceCatalogOrigin.LOCAL -> "APK 内置配置"
+    }
 
 @Composable
 private fun SourceRow(

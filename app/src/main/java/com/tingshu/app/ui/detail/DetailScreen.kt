@@ -76,7 +76,7 @@ fun DetailScreen(navController: NavHostController, playerViewModel: PlayerViewMo
             onBack = navController::popBackStack,
             onSearch = { navController.navigate("search") },
         )
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
                 loading -> CircularProgressIndicator(
                     color = TingshuOrange,

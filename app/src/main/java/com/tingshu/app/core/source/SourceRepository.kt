@@ -12,10 +12,12 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 
 /**
- * V2 书源仓库当前只读取随 App 发布的本地目录，避免协议未稳定时远程配置改变真实播放链路。
+ * V2 书源仓库优先读取 GitHub 在线目录；只有网络或配置校验失败时才回退最近成功快照和 APK 内置目录。
  * Room 仍沿用 sourceCode 字段名，但字段值统一写稳定 V2 id，并兼容旧值 70ts。
  *
  * @author long
@@ -26,6 +28,9 @@ class SourceRepository(private val context: Context) {
 
     private val _sources = MutableStateFlow<List<SourceDefinition>>(emptyList())
     val sources: StateFlow<List<SourceDefinition>> = _sources.asStateFlow()
+
+    private val _catalogOrigin = MutableStateFlow(SourceCatalogOrigin.LOCAL)
+    val catalogOrigin: StateFlow<SourceCatalogOrigin> = _catalogOrigin.asStateFlow()
 
     private val _enabledSourceCodes = MutableStateFlow(
         preferences.getStringSet(KEY_ENABLED_SOURCE_CODES, null)?.toSet().orEmpty()
@@ -39,8 +44,17 @@ class SourceRepository(private val context: Context) {
 
     suspend fun loadSources(force: Boolean = false): List<SourceDefinition> {
         if (!force && _sources.value.isNotEmpty()) return _sources.value
-        val loaded = SourceCatalogLoader.loadLocal(context).sources
+        val (loaded, origin) = withContext(Dispatchers.IO) {
+            val remote = runCatching { SourceCatalogLoader.loadRemoteAndSaveSnapshot(context) }
+            remote.exceptionOrNull()?.let { android.util.Log.w("TingShu", "remote catalog failed: ${it.message}") }
+            selectCatalog(
+                remote = remote,
+                snapshot = SourceCatalogLoader.loadSnapshot(context),
+                local = { SourceCatalogLoader.loadLocal(context) },
+            ).let { it.catalog.sources to it.origin }
+        }
         _sources.value = loaded
+        _catalogOrigin.value = origin
         reconcilePreferences(loaded)
         return loaded
     }
@@ -144,4 +158,21 @@ class SourceRepository(private val context: Context) {
         const val KEY_ENABLED_SOURCE_CODES = "enabled_source_codes"
         const val KEY_DEFAULT_SOURCE_CODE = "default_source_code"
     }
+}
+
+enum class SourceCatalogOrigin { REMOTE, SNAPSHOT, LOCAL }
+
+internal data class CatalogSelection(
+    val catalog: com.tingshu.app.data.source.SourceCatalogV2,
+    val origin: SourceCatalogOrigin,
+)
+
+internal fun selectCatalog(
+    remote: Result<com.tingshu.app.data.source.SourceCatalogV2>,
+    snapshot: com.tingshu.app.data.source.SourceCatalogV2?,
+    local: () -> com.tingshu.app.data.source.SourceCatalogV2,
+): CatalogSelection {
+    remote.getOrNull()?.let { return CatalogSelection(it, SourceCatalogOrigin.REMOTE) }
+    snapshot?.let { return CatalogSelection(it, SourceCatalogOrigin.SNAPSHOT) }
+    return CatalogSelection(local(), SourceCatalogOrigin.LOCAL)
 }

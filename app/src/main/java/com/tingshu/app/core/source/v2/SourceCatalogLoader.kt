@@ -10,18 +10,63 @@ import com.tingshu.app.data.source.OperationSpec
 import com.tingshu.app.data.source.RequestMethod
 import com.tingshu.app.data.source.SourceCatalogV2
 import com.tingshu.app.data.source.SourceDefinition
+import java.io.File
 import java.net.URI
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 class SourceCatalogException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** @author long */
 object SourceCatalogLoader {
     private const val LOCAL_CATALOG = "sources-v2.local.json"
+    private const val SNAPSHOT_CATALOG = "sources-v2.snapshot.json"
+    const val REMOTE_CATALOG_URL =
+        "https://raw.githubusercontent.com/lonnnnnng/config01/refs/heads/main/book.json"
     private val gson = Gson()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+        .build()
 
     fun loadLocal(context: Context): SourceCatalogV2 {
         val json = context.assets.open(LOCAL_CATALOG).bufferedReader().use { it.readText() }
         return parse(json)
+    }
+
+    fun loadRemoteAndSaveSnapshot(context: Context): SourceCatalogV2 {
+        val request = Request.Builder()
+            .url(REMOTE_CATALOG_URL)
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
+            .build()
+        val json = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw SourceCatalogException("在线书源请求失败: HTTP ${response.code}")
+            response.body?.string().orEmpty().ifBlank { throw SourceCatalogException("在线书源内容为空") }
+        }
+        val catalog = parse(json)
+        saveSnapshot(context, json)
+        return catalog
+    }
+
+    fun loadSnapshot(context: Context): SourceCatalogV2? {
+        val file = File(context.filesDir, SNAPSHOT_CATALOG)
+        if (!file.isFile) return null
+        return runCatching { parse(file.readText()) }.getOrNull()
+    }
+
+    private fun saveSnapshot(context: Context, json: String) {
+        val target = File(context.filesDir, SNAPSHOT_CATALOG)
+        val temporary = File(context.filesDir, "$SNAPSHOT_CATALOG.tmp")
+        // 在线配置只有通过 V2 校验后才替换快照，下载中断或无效 JSON 不会破坏上一次可用配置。
+        temporary.writeText(json)
+        if (!temporary.renameTo(target)) {
+            temporary.copyTo(target, overwrite = true)
+            temporary.delete()
+        }
     }
 
     internal fun parse(json: String): SourceCatalogV2 {
