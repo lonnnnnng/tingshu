@@ -17,9 +17,26 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
+    signingConfigs {
+        // long：发布包必须使用固定的应用签名，签名材料放在本机 Gradle 用户配置中，避免进入代码仓库。
+        release {
+            def releaseStoreFile = project.findProperty('tingshuReleaseStoreFile')
+            def releaseStorePassword = project.findProperty('tingshuReleaseStorePassword')
+            def releaseKeyAlias = project.findProperty('tingshuReleaseKeyAlias')
+            def releaseKeyPassword = project.findProperty('tingshuReleaseKeyPassword')
+            if (releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword) {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

@@ -6,19 +6,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -37,10 +34,10 @@ import com.tingshu.app.ui.settings.SourceManagementScreen
 import com.tingshu.app.ui.shelf.ShelfScreen
 import com.tingshu.app.ui.theme.TingshuOrange
 
-enum class Tab(val route: String, val label: String, val icon: ImageVector) {
-    Discovery("discovery", "发现", Icons.Default.Explore),
-    Shelf("shelf", "书架", Icons.Default.LibraryBooks),
-    Settings("settings", "设置", Icons.Default.Settings),
+enum class Tab(val route: String, val label: String, val selectedIcon: Int, val unselectedIcon: Int) {
+    Discovery("discovery", "发现", com.tingshu.app.R.drawable.ic_tabbar_home_h, com.tingshu.app.R.drawable.ic_tabbar_home_n),
+    Shelf("shelf", "书架", com.tingshu.app.R.drawable.ic_tabbar_collect_h, com.tingshu.app.R.drawable.ic_tabbar_collect_n),
+    Settings("settings", "设置", com.tingshu.app.R.drawable.ic_tabbar_more_h, com.tingshu.app.R.drawable.ic_tabbar_more_n),
 }
 
 @Composable
@@ -62,7 +59,7 @@ fun TingshuApp(playerViewModel: PlayerViewModel) {
                         Tab.entries.forEach { tab ->
                             TingshuBottomBarItem(
                                 label = tab.label,
-                                icon = tab.icon,
+                                icon = painterResource(if (currentRoute == tab.route) tab.selectedIcon else tab.unselectedIcon),
                                 selected = currentRoute == tab.route,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
